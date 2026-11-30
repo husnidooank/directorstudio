@@ -53,3 +53,23 @@ assert.throws(() => computePricing({ product: A, coupon: cp({ max_uses: 5, used_
 assert.throws(() => computePricing({ product: A, coupon: cp({ product_id: 'zzz' }) }), /tidak berlaku/)
 assert.throws(() => computePricing({ product: A, coupon: cp({ type: 'fixed', value: 99500 }) }), /terlalu kecil/)
 console.log('test pricing lolos')
+
+// ---- page builder ----
+const { sanitizePage } = await import('../server/page.js')
+const ok1 = sanitizePage([
+  { type: 'hero', headline: ' Judul ', cta: '' },
+  { type: 'video', url: 'https://youtu.be/dQw4w9WgXcQ?t=5' },
+  { type: 'faq', items: [{ q: 'Apa?', a: 'Itu.' }] },
+])
+assert.equal(ok1[0].headline, 'Judul'); assert.equal(ok1[0].cta, 'Beli Sekarang')
+assert.equal(ok1[1].url, 'https://www.youtube.com/watch?v=dQw4w9WgXcQ', 'video dinormalkan')
+assert.ok(ok1.every((b) => b.id), 'id dibuat otomatis')
+assert.deepEqual(sanitizePage(null), [])
+assert.throws(() => sanitizePage([{ type: 'script', body: 'x' }]), /tipe tidak dikenal/)
+assert.throws(() => sanitizePage([{ type: 'image', url: 'javascript:alert(1)' }]), /http\(s\)/)
+assert.throws(() => sanitizePage([{ type: 'hero', headline: 'x', image: 'data:text/html,hi' }]), /http\(s\)/)
+assert.throws(() => sanitizePage([{ type: 'video', url: 'https://evil.com/watch?v=dQw4w9WgXcQ' }]), /YouTube/)
+assert.throws(() => sanitizePage([{ type: 'hero' }]), /wajib diisi/)
+assert.throws(() => sanitizePage(Array(31).fill({ type: 'text', body: 'x' })), /Maksimal 30/)
+assert.throws(() => sanitizePage({ type: 'text' }), /tidak valid/)
+console.log('test page builder lolos')

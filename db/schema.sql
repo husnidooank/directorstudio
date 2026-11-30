@@ -13,6 +13,7 @@ create table products (
   has_license_key boolean default false,
   bump_product_id uuid references products(id),  -- order bump di checkout
   bump_price integer,                              -- null = harga normal produk bump
+  page jsonb not null default '[]',               -- blok halaman jualan (lihat server/page.js)
   active boolean default true,
   created_at timestamptz default now()
 );

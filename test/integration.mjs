@@ -49,6 +49,19 @@ assert.equal(ap.status, 201)
 assert.equal((await call('/api/admin/products', { method: 'POST', cookie: adm, body: { slug: 'baru', name: 'Baru', price: 25000 } })).status, 409, 'slug duplikat')
 assert.equal((await call('/api/admin/orders', { cookie: adm })).status, 200)
 
+// page builder: simpan lewat admin, tampil di API publik
+const pageBody = { slug: 'ebook-contoh', name: ebook.name, price: 99000, license_days: 365, renewal_price: 49000, has_license_key: true,
+  bump_product_id: tmpl.id, bump_price: 50000,
+  page: [{ type: 'hero', headline: 'Judul Jualan' }, { type: 'faq', items: [{ q: 'A?', a: 'B' }] }] }
+const put = await call(`/api/admin/products/${ebook.id}`, { method: 'PUT', cookie: adm, body: pageBody })
+assert.equal(put.status, 200)
+const pub = (await (await call('/api/products/ebook-contoh')).json()).product
+assert.equal(pub.page.length, 2); assert.equal(pub.page[0].cta, 'Beli Sekarang'); assert.ok(pub.page[0].id)
+assert.equal(pub.bump_slug, 'template-contoh', 'update produk tidak merusak bump')
+const badPage = await call(`/api/admin/products/${ebook.id}`, { method: 'PUT', cookie: adm, body: { ...pageBody, page: [{ type: 'image', url: 'javascript:alert(1)' }] } })
+assert.equal(badPage.status, 400); assert.match((await badPage.json()).error, /Blok #1/)
+assert.equal((await (await call('/api/products/ebook-contoh')).json()).product.page.length, 2, 'page lama tak berubah saat gagal')
+
 // pratinjau harga
 let r = await (await call('/api/coupons/check', { method: 'POST', body: { slug: 'ebook-contoh', bump: true, code: 'HEMAT10' } })).json()
 assert.deepEqual(r, { subtotal: 149000, discount: 14900, total: 134100 })

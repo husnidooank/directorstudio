@@ -9,14 +9,17 @@
     "lint": "eslint .",
     "preview": "vite preview",
     "test": "node test/lib.test.mjs",
-    "test:integration": "node test/integration.mjs"
+    "test:integration": "node test/integration.mjs",
+    "dev:api": "node --env-file=.env server/dev.js"
   },
   "dependencies": {
+    "@tailwindcss/vite": "^4.3.5",
     "lucide-react": "^0.577.0",
     "postgres": "^4.2.0",
     "react": "^19.2.4",
     "react-dom": "^19.2.4",
-    "react-router-dom": "^7.18.7"
+    "react-router-dom": "^7.18.7",
+    "tailwindcss": "^4.3.5"
   },
   "devDependencies": {
     "@eslint/js": "^9.39.4",

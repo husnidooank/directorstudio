@@ -4,6 +4,7 @@ import {
   extendExpiry, createInvoice, sendEmail, signedFileUrl,
 } from './lib.js'
 import { computePricing } from './pricing.js'
+import { sanitizePage } from './page.js'
 
 const body = (req) => req.json().catch(() => ({}))
 const rupiah = (n) => 'Rp ' + n.toLocaleString('id-ID')
@@ -175,7 +176,7 @@ async function listProducts() {
 }
 async function getProduct(slug) {
   const [p] = await sql()`
-    select p.slug, p.name, p.tagline, p.description, p.price, p.original_price, p.license_days, p.renewal_price,
+    select p.slug, p.name, p.tagline, p.description, p.page, p.price, p.original_price, p.license_days, p.renewal_price,
            b.slug as bump_slug, b.name as bump_name, b.tagline as bump_tagline,
            b.price as bump_original_price, coalesce(p.bump_price, b.price) as bump_price
     from products p left join products b on b.id = p.bump_product_id and b.active
@@ -213,6 +214,7 @@ function productFields(b) {
     price: intOrNull(b.price), original_price: intOrNull(b.original_price),
     license_days: intOrNull(b.license_days), renewal_price: intOrNull(b.renewal_price),
     bump_product_id: b.bump_product_id || null, bump_price: intOrNull(b.bump_price),
+    page: sql().json(sanitizePage(b.page)),
     has_license_key: !!b.has_license_key, file_path: b.file_path || null, active: b.active !== false,
   }
 }

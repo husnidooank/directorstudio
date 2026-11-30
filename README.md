@@ -15,6 +15,16 @@ Stack: Vite + React (frontend), handler `Request → Response` di `server/` (dip
 7. **Tes**: beli produk dengan akun test, cek email masuk, login lewat `/login`, coba download dan perpanjang. Masuk `/admin` pakai `ADMIN_PASSWORD`.
 8. Ganti ke key Xendit live setelah semuanya jalan.
 
+## Development lokal
+
+```
+cp .env.example .env     # isi DATABASE_URL (Postgres lokal/Supabase) dan secret lain
+npm run dev:api          # API di :8888
+npm run dev              # frontend di :5173, /api diproxy ke :8888
+```
+
+Halaman jualan tiap produk disusun dari blok (hero, teks, keunggulan, gambar, video YouTube, testimoni, FAQ, CTA) di `/admin` → Produk → Edit. Gambar dipakai lewat URL (belum ada upload). Kalau halaman dikosongkan, produk tampil dengan layout sederhana.
+
 ## Menjalankan test
 
 ```

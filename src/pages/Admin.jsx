@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react'
 import { rupiah } from '../lib/products'
+import PageEditor from '../components/PageEditor'
 
 const api = async (url, opts) => {
   const r = await fetch(url, { headers: { 'Content-Type': 'application/json' }, ...opts })
@@ -8,7 +9,7 @@ const api = async (url, opts) => {
   return d
 }
 
-const empty = { slug: '', name: '', tagline: '', description: '', price: '', original_price: '', license_days: '', renewal_price: '', file_path: '', has_license_key: false, bump_product_id: '', bump_price: '', active: true }
+const empty = { slug: '', name: '', tagline: '', description: '', price: '', original_price: '', license_days: '', renewal_price: '', file_path: '', has_license_key: false, bump_product_id: '', bump_price: '', page: [], active: true }
 const inp = 'w-full border rounded-lg px-3 py-2'
 
 function ProductForm({ initial, others, onSaved, onCancel }) {
@@ -44,6 +45,7 @@ function ProductForm({ initial, others, onSaved, onCancel }) {
         </select>
         <input type="number" min="0" placeholder="Harga bump (Rp), kosong = harga normal" className={inp} value={f.bump_price ?? ''} onChange={set('bump_price')} />
       </div>
+      <PageEditor blocks={f.page ?? []} onChange={(page) => setF({ ...f, page })} />
       <input placeholder="Path file di storage, mis. ebook.pdf" className={inp} value={f.file_path ?? ''} onChange={set('file_path')} />
       <label className="flex gap-2 text-sm"><input type="checkbox" checked={!!f.has_license_key} onChange={set('has_license_key')} /> Generate license key</label>
       <label className="flex gap-2 text-sm"><input type="checkbox" checked={f.active !== false} onChange={set('active')} /> Tampil di toko</label>
@@ -147,7 +149,7 @@ function Dashboard() {
           <div className="space-y-2">{products.map((p) => (
             <div key={p.id} className="border rounded-lg p-3 flex justify-between items-center">
               <div><b>{p.name}</b> {!p.active && <span className="text-xs text-slate-500">(disembunyikan)</span>}<div className="text-sm text-slate-500">/{p.slug} · {rupiah(p.price)}</div></div>
-              <button onClick={() => setEditing(p)} className="underline text-sm">Edit</button>
+              <div className="flex gap-3 text-sm"><a href={`/p/${p.slug}`} target="_blank" rel="noreferrer" className="underline">Lihat</a><button onClick={() => setEditing(p)} className="underline">Edit</button></div>
             </div>))}
           </div>
         </div>
