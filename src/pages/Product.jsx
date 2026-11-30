@@ -1,9 +1,12 @@
+import { useEffect } from 'react'
 import { Link, useParams } from 'react-router-dom'
 import { useProduct, rupiah } from '../lib/products'
+import { track } from '../lib/pixel'
 
 export default function Product() {
   const { slug } = useParams()
   const { product: p, loading } = useProduct(slug)
+  useEffect(() => { if (p) track('ViewContent', { value: p.price, name: p.name }) }, [p])
   if (loading) return <main className="p-8">Memuat...</main>
   if (!p) return <main className="p-8">Produk tidak ditemukan. <Link to="/" className="underline">Kembali</Link></main>
   return (

@@ -11,6 +11,8 @@ create table products (
   license_days integer,              -- null = seumur hidup
   renewal_price integer,             -- null = pakai price
   has_license_key boolean default false,
+  bump_product_id uuid references products(id),  -- order bump di checkout
+  bump_price integer,                              -- null = harga normal produk bump
   active boolean default true,
   created_at timestamptz default now()
 );
@@ -23,6 +25,19 @@ create table customers (
   created_at timestamptz default now()
 );
 
+create table coupons (
+  id uuid primary key default gen_random_uuid(),
+  code text unique not null,               -- disimpan huruf besar
+  type text not null check (type in ('percent','fixed')),
+  value integer not null check (value > 0),
+  product_id uuid references products(id), -- null = berlaku semua produk
+  max_uses integer,                        -- null = tanpa batas
+  used_count integer not null default 0,
+  expires_at timestamptz,
+  active boolean default true,
+  created_at timestamptz default now()
+);
+
 create table orders (
   id uuid primary key default gen_random_uuid(),
   product_id uuid references products(id),
@@ -31,14 +46,23 @@ create table orders (
   customer_name text not null,
   customer_email text not null,
   customer_whatsapp text,
-  amount integer not null,
+  amount integer not null,                 -- total akhir setelah diskon
+  discount integer not null default 0,
+  coupon_id uuid references coupons(id),
   status text not null default 'pending',  -- pending | paid | expired | failed
   xendit_invoice_id text unique,
-  download_token text unique default encode(gen_random_bytes(24), 'hex'),
   paid_at timestamptz,
   created_at timestamptz default now()
 );
 create index on orders (status, created_at desc);
+
+create table order_items (
+  id uuid primary key default gen_random_uuid(),
+  order_id uuid not null references orders(id) on delete cascade,
+  product_id uuid not null references products(id),
+  price integer not null
+);
+create index on order_items (order_id);
 
 -- Satu baris per (customer, produk). Order paid membuat / memperpanjang lisensi:
 -- expires_at = greatest(now(), expires_at) + license_days

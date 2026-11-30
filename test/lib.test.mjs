@@ -36,3 +36,20 @@ assert.equal((await call('/api/admin/orders', { cookie: customerCookie })).statu
 assert.equal((await call('/api/me')).status, 401)
 assert.equal((await call('/api/nope')).status, 404)
 console.log('test router lolos')
+
+// ---- pricing ----
+const { computePricing } = await import('../server/pricing.js')
+const A = { id: 'a', price: 100000, renewal_price: 40000, bump_price: 30000 }
+const B = { id: 'b', price: 80000 }
+const cp = (o) => ({ id: 'c', active: true, type: 'percent', value: 10, product_id: null, max_uses: null, used_count: 0, expires_at: null, ...o })
+assert.equal(computePricing({ product: A }).total, 100000)
+assert.equal(computePricing({ product: A, bump: B }).total, 130000, 'bump pakai bump_price')
+assert.equal(computePricing({ product: A, bump: B, coupon: cp({}) }).total, 117000, 'diskon 10% dari subtotal')
+assert.equal(computePricing({ product: A, coupon: cp({ type: 'fixed', value: 25000 }) }).discount, 25000)
+assert.equal(computePricing({ product: A, kind: 'renewal', bump: B, coupon: cp({}) }).total, 40000, 'renewal: tanpa bump & kupon')
+assert.throws(() => computePricing({ product: A, coupon: cp({ active: false }) }), /tidak valid/)
+assert.throws(() => computePricing({ product: A, coupon: cp({ expires_at: '2020-01-01' }) }), /kedaluwarsa/)
+assert.throws(() => computePricing({ product: A, coupon: cp({ max_uses: 5, used_count: 5 }) }), /habis/)
+assert.throws(() => computePricing({ product: A, coupon: cp({ product_id: 'zzz' }) }), /tidak berlaku/)
+assert.throws(() => computePricing({ product: A, coupon: cp({ type: 'fixed', value: 99500 }) }), /terlalu kecil/)
+console.log('test pricing lolos')

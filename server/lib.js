@@ -53,7 +53,7 @@ export async function createInvoice({ orderId, amount, email, description }) {
       payer_email: email,
       description,
       currency: 'IDR',
-      success_redirect_url: `${env('SITE_URL')}/thanks`,
+      success_redirect_url: `${env('SITE_URL')}/thanks?o=${orderId}`,
       failure_redirect_url: `${env('SITE_URL')}/`,
     }),
   })
