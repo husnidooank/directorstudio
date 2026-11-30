@@ -4,6 +4,8 @@ export const products = [
     slug: 'ebook-contoh',
     name: 'Ebook Contoh Produk Digital',
     tagline: 'Panduan lengkap yang bisa langsung dipraktekin.',
+    licenseDays: 365,
+    renewalPrice: 49000,
     price: 99000,
     originalPrice: 249000,
     description:
@@ -14,6 +16,8 @@ export const products = [
     slug: 'template-contoh',
     name: 'Template Contoh',
     tagline: 'Hemat waktu, tinggal pakai.',
+    licenseDays: null,
+    renewalPrice: null,
     price: 149000,
     originalPrice: 299000,
     description: 'Deskripsi template. Ganti dengan produk asli lo.',

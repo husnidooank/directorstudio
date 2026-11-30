@@ -3,6 +3,8 @@ import Home from './pages/Home'
 import Product from './pages/Product'
 import Checkout from './pages/Checkout'
 import Thanks from './pages/Thanks'
+import Login from './pages/Login'
+import Account from './pages/Account'
 
 export default function App() {
   return (
@@ -12,6 +14,8 @@ export default function App() {
         <Route path="/p/:slug" element={<Product />} />
         <Route path="/checkout/:slug" element={<Checkout />} />
         <Route path="/thanks" element={<Thanks />} />
+        <Route path="/login" element={<Login />} />
+        <Route path="/akun" element={<Account />} />
       </Routes>
     </BrowserRouter>
   )
