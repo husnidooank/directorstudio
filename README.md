@@ -1,16 +1,33 @@
-# React + Vite
+# DapurPromo
 
-This template provides a minimal setup to get React working in Vite with HMR and some ESLint rules.
+Toko produk digital pribadi: katalog, checkout Xendit, lisensi + perpanjangan, portal customer, kupon, order bump, pixel Meta/TikTok, reminder expired via email, dashboard admin.
 
-Currently, two official plugins are available:
+Stack: Vite + React (frontend), handler `Request → Response` di `server/` (dipasang sebagai Netlify Functions), Postgres (Supabase), Xendit, Resend.
 
-- [@vitejs/plugin-react](https://github.com/vitejs/vite-plugin-react/blob/main/packages/plugin-react) uses [Oxc](https://oxc.rs)
-- [@vitejs/plugin-react-swc](https://github.com/vitejs/vite-plugin-react/blob/main/packages/plugin-react-swc) uses [SWC](https://swc.rs/)
+## Setup (urut)
 
-## React Compiler
+1. **Database**: buat project Supabase. Di SQL editor jalankan `db/schema.sql`, lalu `db/seed.sql` (contoh produk, boleh dihapus).
+2. **Storage**: bucket **private** bernama `products`. Upload file produk, lalu isi nama file di kolom "Path file" pada form produk di `/admin`.
+3. **Email**: akun Resend, verifikasi domain pengirim, isi `RESEND_API_KEY` dan `EMAIL_FROM`.
+4. **Xendit**: ambil secret key (mulai dari mode test) dan verification token webhook.
+5. **Netlify**: hubungkan repo, isi semua variabel di `.env.example` (Site settings → Environment variables). `DATABASE_URL` pakai connection pooler Supabase.
+6. **Webhook**: di Xendit, set callback invoice (paid & expired) ke `https://<domain>/api/webhooks/xendit`.
+7. **Tes**: beli produk dengan akun test, cek email masuk, login lewat `/login`, coba download dan perpanjang. Masuk `/admin` pakai `ADMIN_PASSWORD`.
+8. Ganti ke key Xendit live setelah semuanya jalan.
 
-The React Compiler is not enabled on this template because of its impact on dev & build performances. To add it, see [this documentation](https://react.dev/learn/react-compiler/installation).
+## Menjalankan test
 
-## Expanding the ESLint configuration
+```
+npm test                                                      # logika murni + router, tanpa DB
+DATABASE_URL=postgres://... npm run test:integration          # butuh Postgres kosong berisi schema.sql + seed.sql
+```
 
-If you are developing a production application, we recommend using TypeScript with type-aware lint rules enabled. Check out the [TS template](https://github.com/vitejs/vite/tree/main/packages/create-vite/template-react-ts) for information on how to integrate TypeScript and [`typescript-eslint`](https://typescript-eslint.io) in your project.
+Test integrasi me-mock Xendit, Resend, dan Supabase Storage.
+
+## Pindah hosting sendiri
+
+- Database: `pg_dump` dari Supabase, restore ke Postgres sendiri, ganti `DATABASE_URL`.
+- File: ganti fungsi `signedFileUrl` di `server/lib.js` (R2/S3/MinIO).
+- Backend: `server/router.js` mengekspor `handle(request)`; pasang di Hono/Express/Node di VPS, plus cron harian untuk `runReminders()` di `server/reminders.js`.
+
+Rencana pengembangan ada di `ROADMAP.md`.
