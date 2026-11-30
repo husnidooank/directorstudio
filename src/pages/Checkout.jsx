@@ -1,14 +1,12 @@
 import { useState } from 'react'
 import { Link, useParams } from 'react-router-dom'
-import { getProduct, rupiah } from '../lib/products'
+import { useProduct, rupiah } from '../lib/products'
 
 export default function Checkout() {
   const { slug } = useParams()
-  const p = getProduct(slug)
+  const { product: p, loading } = useProduct(slug)
   const [form, setForm] = useState({ name: '', email: '', whatsapp: '' })
   const [status, setStatus] = useState('idle')
-  if (!p) return <main className="p-8">Produk tidak ditemukan.</main>
-
   const set = (k) => (e) => setForm({ ...form, [k]: e.target.value })
 
   async function submit(e) {
@@ -27,6 +25,9 @@ export default function Checkout() {
       setStatus('error:' + err.message)
     }
   }
+
+  if (loading) return <main className="p-8">Memuat...</main>
+  if (!p) return <main className="p-8">Produk tidak ditemukan.</main>
 
   const input = 'w-full border rounded-lg px-3 py-2'
   return (

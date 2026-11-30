@@ -14,3 +14,25 @@ assert.equal(readSession(mk(s)), 'cust-1')
 assert.equal(readSession(mk(s.slice(0, -2) + 'xx')), null, 'tanda tangan palsu ditolak')
 assert.equal(readSession(mk(signSession('cust-1', -1))), null, 'sesi kedaluwarsa ditolak')
 console.log('semua test lolos')
+
+// ---- router: bagian yang tidak butuh database ----
+process.env.ADMIN_PASSWORD = 'rahasia'
+process.env.SITE_URL = 'http://x'
+const { handle } = await import('../server/router.js')
+const call = (path, { method = 'GET', body, cookie } = {}) =>
+  handle(new Request('http://x' + path, {
+    method, headers: { 'content-type': 'application/json', ...(cookie ? { cookie } : {}) },
+    body: body ? JSON.stringify(body) : undefined,
+  }))
+
+assert.equal((await call('/api/admin/orders')).status, 401, 'admin endpoint tertutup tanpa login')
+assert.equal((await call('/api/admin/login', { method: 'POST', body: { password: 'salah' } })).status, 401)
+const ok = await call('/api/admin/login', { method: 'POST', body: { password: 'rahasia' } })
+assert.equal(ok.status, 200)
+const cookie = ok.headers.get('set-cookie').split(';')[0]
+assert.equal((await call('/api/admin/products', { method: 'POST', cookie, body: { slug: 'Bad Slug', name: 'x', price: 1 } })).status, 400, 'validasi slug')
+const customerCookie = signSession('cust-1').replace(/^/, 'sid=')
+assert.equal((await call('/api/admin/orders', { cookie: customerCookie })).status, 401, 'cookie customer bukan admin')
+assert.equal((await call('/api/me')).status, 401)
+assert.equal((await call('/api/nope')).status, 404)
+console.log('test router lolos')

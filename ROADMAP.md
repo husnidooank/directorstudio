@@ -1,7 +1,7 @@
 # Roadmap
 
 - **Fase 1 (sekarang)**: storefront, halaman produk, form checkout, skema DB, kerangka handler. Data dummy.
-- **Fase 2 (backend selesai ditulis, belum dites dengan key asli; dashboard admin belum)**: Supabase (produk + order), Xendit invoice + webhook, auto-kirim email/link download, dashboard admin, **portal customer** (magic link login, `/akun`, lisensi + perpanjang via Xendit, download dikunci saat expired).
+- **Fase 2 (kode selesai: backend, katalog dari DB, dashboard admin `/admin`; belum dites dengan key asli)**: Supabase (produk + order), Xendit invoice + webhook, auto-kirim email/link download, dashboard admin, **portal customer** (magic link login, `/akun`, lisensi + perpanjang via Xendit, download dikunci saat expired).
 - **Fase 3**: kupon, order bump/upsell, pixel Meta/TikTok, notifikasi WhatsApp, reminder expired H-7/H-1 (email + WA), page builder sederhana.
 - **Fase 4**: LMS/kelas, funnel, affiliate, broadcast email/WA.
 

@@ -5,6 +5,7 @@ import Checkout from './pages/Checkout'
 import Thanks from './pages/Thanks'
 import Login from './pages/Login'
 import Account from './pages/Account'
+import Admin from './pages/Admin'
 
 export default function App() {
   return (
@@ -16,6 +17,7 @@ export default function App() {
         <Route path="/thanks" element={<Thanks />} />
         <Route path="/login" element={<Login />} />
         <Route path="/akun" element={<Account />} />
+        <Route path="/admin" element={<Admin />} />
       </Routes>
     </BrowserRouter>
   )

@@ -16,8 +16,8 @@ export function signSession(customerId, days = 30) {
   const body = b64(JSON.stringify({ c: customerId, e: Date.now() + days * 864e5 }))
   return `${body}.${mac(body)}`
 }
-export function readSession(req) {
-  const m = /(?:^|;\s*)sid=([^;]+)/.exec(req.headers.get('cookie') || '')
+function readSigned(req, name) {
+  const m = new RegExp(`(?:^|;\\s*)${name}=([^;]+)`).exec(req.headers.get('cookie') || '')
   if (!m) return null
   const [body, sig] = m[1].split('.')
   if (!body || !sig) return null
@@ -26,6 +26,10 @@ export function readSession(req) {
   const { c, e } = JSON.parse(Buffer.from(body, 'base64url').toString())
   return e > Date.now() ? c : null
 }
+export const readSession = (req) => readSigned(req, 'sid')
+// Admin: cookie terpisah (aid), nilainya 'admin'
+export const readAdmin = (req) => readSigned(req, 'aid') === 'admin'
+export const adminCookie = () => `aid=${signSession('admin', 7)}; Path=/; HttpOnly; Secure; SameSite=Lax; Max-Age=${7 * 86400}`
 export const sessionCookie = (v) => `sid=${v}; Path=/; HttpOnly; Secure; SameSite=Lax; Max-Age=${30 * 86400}`
 
 // --- lisensi: perpanjang dari sisa masa aktif, bukan dari hari ini ---

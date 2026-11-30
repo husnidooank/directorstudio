@@ -1,5 +1,6 @@
+import crypto from 'node:crypto'
 import {
-  env, sql, json, sha256, randomToken, signSession, readSession, sessionCookie,
+  env, sql, json, sha256, randomToken, signSession, readSession, sessionCookie, readAdmin, adminCookie,
   extendExpiry, createInvoice, sendEmail, signedFileUrl,
 } from './lib.js'
 
@@ -132,6 +133,59 @@ async function download(req, slug) {
   return new Response(null, { status: 302, headers: { Location: await signedFileUrl(row.file_path) } })
 }
 
+// ---------- katalog publik ----------
+const PUBLIC_COLS = ['slug', 'name', 'tagline', 'description', 'price', 'original_price', 'license_days', 'renewal_price']
+async function listProducts() {
+  const rows = await sql()`select ${sql()(PUBLIC_COLS)} from products where active order by created_at desc`
+  return json({ products: rows })
+}
+async function getProduct(slug) {
+  const [p] = await sql()`select ${sql()(PUBLIC_COLS)} from products where active and slug = ${slug}`
+  return p ? json({ product: p }) : json({ error: 'Produk tidak ditemukan' }, 404)
+}
+
+// ---------- admin ----------
+const safeEq = (a, b) => {
+  const x = crypto.createHash('sha256').update(String(a)).digest()
+  const y = crypto.createHash('sha256').update(String(b)).digest()
+  return crypto.timingSafeEqual(x, y)
+}
+async function adminLogin(req) {
+  const { password } = await body(req)
+  if (!env('ADMIN_PASSWORD') || !safeEq(password ?? '', env('ADMIN_PASSWORD'))) return json({ error: 'Password salah' }, 401)
+  return json({ ok: true }, 200, { 'Set-Cookie': adminCookie() })
+}
+const intOrNull = (v) => (v === '' || v == null ? null : Number.parseInt(v, 10))
+function productFields(b) {
+  if (!b.slug || !/^[a-z0-9-]+$/.test(b.slug)) throw new Error('Slug harus huruf kecil, angka, atau tanda hubung')
+  if (!b.name || !(Number(b.price) >= 0)) throw new Error('Nama dan harga wajib diisi')
+  return {
+    slug: b.slug, name: b.name, tagline: b.tagline || null, description: b.description || null,
+    price: intOrNull(b.price), original_price: intOrNull(b.original_price),
+    license_days: intOrNull(b.license_days), renewal_price: intOrNull(b.renewal_price),
+    has_license_key: !!b.has_license_key, file_path: b.file_path || null, active: b.active !== false,
+  }
+}
+async function adminProducts(req, id) {
+  if (req.method === 'GET') return json({ products: await sql()`select * from products order by created_at desc` })
+  const f = productFields(await body(req))
+  if (req.method === 'POST') {
+    const [p] = await sql()`insert into products ${sql()(f)} returning *`
+    return json({ product: p }, 201)
+  }
+  const [p] = await sql()`update products set ${sql()(f)} where id = ${id} returning *`
+  return p ? json({ product: p }) : json({ error: 'Tidak ditemukan' }, 404)
+}
+async function adminOrders() {
+  const orders = await sql()`
+    select o.id, o.kind, o.status, o.amount, o.customer_name, o.customer_email, o.customer_whatsapp,
+           o.created_at, o.paid_at, p.name as product_name
+    from orders o left join products p on p.id = o.product_id order by o.created_at desc limit 200`
+  const [s] = await sql()`select coalesce(sum(amount) filter (where status = 'paid'), 0)::int as revenue,
+                                 count(*) filter (where status = 'paid')::int as paid, count(*)::int as total from orders`
+  return json({ orders, stats: s })
+}
+
 export async function handle(req) {
   const { pathname } = new URL(req.url)
   const m = req.method
@@ -142,10 +196,22 @@ export async function handle(req) {
     if (m === 'POST' && pathname === '/api/auth/magic-link') return await magicLink(req)
     if (m === 'GET' && pathname === '/api/auth/verify') return await verify(req)
     if (m === 'GET' && pathname === '/api/me') return await me(req)
+    if (m === 'GET' && pathname === '/api/products') return await listProducts()
+    const pg = /^\/api\/products\/([\w-]+)$/.exec(pathname)
+    if (m === 'GET' && pg) return await getProduct(pg[1])
+    if (m === 'POST' && pathname === '/api/admin/login') return await adminLogin(req)
+    if (pathname.startsWith('/api/admin/')) {
+      if (!readAdmin(req)) return json({ error: 'Bukan admin' }, 401)
+      if (pathname === '/api/admin/orders' && m === 'GET') return await adminOrders()
+      const ap = /^\/api\/admin\/products(?:\/([\w-]+))?$/.exec(pathname)
+      if (ap && ['GET', 'POST', 'PUT'].includes(m)) return await adminProducts(req, ap[1])
+    }
     const d = /^\/api\/download\/([\w-]+)$/.exec(pathname)
     if (m === 'GET' && d) return await download(req, d[1])
     return json({ error: 'Not found' }, 404)
   } catch (err) {
+    if (pathname.startsWith('/api/admin/') && err.code === '23505') return json({ error: 'Slug sudah dipakai' }, 409)
+    if (pathname.startsWith('/api/admin/') && err.message) return json({ error: err.message }, 400)
     console.error(err)
     return json({ error: 'Terjadi kesalahan server' }, 500)
   }
