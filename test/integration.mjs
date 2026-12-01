@@ -1,23 +1,27 @@
 // Butuh Postgres kosong yang sudah diisi db/schema.sql + db/seed.sql:
 //   DATABASE_URL=postgres://... node test/integration.mjs
-// Tripay, Resend, dan Supabase Storage di-mock; yang dites: SQL + alur bisnis.
+// DOKU, Resend, dan Supabase Storage di-mock; yang dites: SQL + alur bisnis.
 import assert from 'node:assert'
+import nodeCrypto from 'node:crypto'
 Object.assign(process.env, {
-  SESSION_SECRET: 's'.repeat(32), ADMIN_PASSWORD: 'adm', SITE_URL: 'http://site', TRIPAY_PRIVATE_KEY: 'pk', TRIPAY_API_KEY: 'k', TRIPAY_MERCHANT_CODE: 'T1',
+  SESSION_SECRET: 's'.repeat(32), ADMIN_PASSWORD: 'adm', SITE_URL: 'http://site', DOKU_CLIENT_ID: 'BRN-1', DOKU_SECRET_KEY: 'sk',
   RESEND_API_KEY: 'r', EMAIL_FROM: 'x@y.z', SUPABASE_URL: 'http://sb', SUPABASE_SERVICE_KEY: 's',
 })
 const emails = []; const invoices = []
 const realFetch = globalThis.fetch
 globalThis.fetch = async (url, init = {}) => {
   url = String(url)
-  if (url.includes('/merchant/payment-channel'))
-    return Response.json({ success: true, data: [{ code: 'QRIS', name: 'QRIS', group: 'E-Wallet', active: true }, { code: 'OVO', name: 'OVO', group: 'E-Wallet', active: false }] })
-  if (url.includes('/transaction/create')) {
-    const b = Object.fromEntries(new URLSearchParams(init.body)); invoices.push(b)
-    if (b.method === 'TOLAK') return Response.json({ success: false, message: 'Channel tidak aktif' }, { status: 400 })
-    assert.equal(b.signature, tripaySignature('T1', b.merchant_ref, b.amount, 'pk'), 'signature transaksi benar')
-    assert.equal(b['order_items[0][price]'], b.amount, 'item harus sama dengan total')
-    return Response.json({ success: true, data: { reference: 'REF' + invoices.length, checkout_url: 'https://pay/' + b.merchant_ref } })
+  if (url.includes('/checkout/v1/payment')) {
+    const b = JSON.parse(init.body); invoices.push(b)
+    if (b.customer.name === 'Tolak') return Response.json({ error_messages: ['order.amount must greater than 0'] }, { status: 400 })
+    // verifikasi signature secara independen dari kode aplikasi
+    const h = init.headers
+    const digest = nodeCrypto.createHash('sha256').update(init.body).digest('base64')
+    const comp = `Client-Id:${h['Client-Id']}\nRequest-Id:${h['Request-Id']}\nRequest-Timestamp:${h['Request-Timestamp']}\nRequest-Target:/checkout/v1/payment\nDigest:${digest}`
+    assert.equal(h.Signature, 'HMACSHA256=' + nodeCrypto.createHmac('sha256', 'sk').update(comp).digest('base64'), 'signature request benar')
+    assert.match(h['Request-Timestamp'], /^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ$/)
+    assert.equal(b.order.line_items.reduce((t, i) => t + i.price * i.quantity, 0), b.order.amount, 'item harus sama dengan total')
+    return Response.json({ message: ['SUCCESS'], response: { payment: { url: 'https://pay/' + b.order.invoice_number, token_id: 'TOK' + invoices.length } } })
   }
   if (url.includes('api.resend.com')) { emails.push(JSON.parse(init.body)); return Response.json({ id: 'e' }) }
   if (url.includes('/storage/v1/object/sign/')) return Response.json({ signedURL: '/object/sign/products/f.pdf?token=t' })
@@ -25,19 +29,19 @@ globalThis.fetch = async (url, init = {}) => {
 }
 
 const { handle } = await import('../server/router.js')
-const { sql, tripaySignature } = await import('../server/lib.js')
-const nodeCrypto = await import('node:crypto')
+const { sql } = await import('../server/lib.js')
 const { runReminders } = await import('../server/reminders.js')
 const db = sql()
 
 const call = (path, { method = 'GET', body, cookie } = {}) =>
   handle(new Request('http://site' + path, { method, headers: { 'content-type': 'application/json', ...(cookie ? { cookie } : {}) }, body: body ? JSON.stringify(body) : undefined }))
 const ck = (res) => res.headers.get('set-cookie')?.split(';')[0]
-const webhook = async (id, status = 'PAID', { sig, event = 'payment_status', reference } = {}) => {
-  const [o] = /^[0-9a-f-]{36}$/.test(id) ? await db`select payment_ref from orders where id = ${id}` : []
-  const raw = JSON.stringify({ merchant_ref: id, status, reference: reference ?? o?.payment_ref })
-  const signature = sig ?? nodeCrypto.createHmac('sha256', 'pk').update(raw).digest('hex')
-  return handle(new Request('http://site/api/webhooks/tripay', { method: 'POST', headers: { 'x-callback-signature': signature, 'x-callback-event': event, 'content-type': 'application/json' }, body: raw }))
+const webhook = (id, status = 'SUCCESS', { sig, clientId = 'BRN-1', path = '/api/webhooks/doku' } = {}) => {
+  const raw = JSON.stringify({ order: { invoice_number: id, amount: 1 }, transaction: { status } })
+  const rid = 'req-' + Math.random(), ts = '2026-12-01T01:00:00Z'
+  const comp = `Client-Id:${clientId}\nRequest-Id:${rid}\nRequest-Timestamp:${ts}\nRequest-Target:${path}\nDigest:${nodeCrypto.createHash('sha256').update(raw).digest('base64')}`
+  const signature = sig ?? 'HMACSHA256=' + nodeCrypto.createHmac('sha256', 'sk').update(comp).digest('base64')
+  return handle(new Request('http://site/api/webhooks/doku', { method: 'POST', headers: { 'client-id': clientId, 'request-id': rid, 'request-timestamp': ts, signature, 'content-type': 'application/json' }, body: raw }))
 }
 
 // katalog + bump
@@ -82,31 +86,28 @@ assert.equal(bad.status, 400); assert.match((await bad.json()).error, /tidak val
 const co = await call('/api/checkout', { method: 'POST', body: { slug: 'ebook-contoh', name: 'Budi', email: 'Budi@Mail.com', whatsapp: '62812', bump: true, coupon: 'hemat10' } })
 assert.equal(co.status, 200)
 const { order_id } = await co.json()
-assert.equal(invoices.at(-1).amount, '134100'); assert.match(invoices.at(-1).return_url, new RegExp('thanks\\?o=' + order_id))
-assert.equal(invoices.at(-1).method, 'QRIS', 'metode bawaan')
-assert.equal(invoices.at(-1).callback_url, 'http://site/api/webhooks/tripay')
-assert.equal((await db`select payment_ref from orders where id = ${order_id}`)[0].payment_ref, 'REF' + invoices.length)
+assert.equal(invoices.at(-1).order.amount, 134100); assert.match(invoices.at(-1).order.callback_url, new RegExp('thanks\\?o=' + order_id))
+assert.equal(invoices.at(-1).order.invoice_number, order_id)
+assert.equal(invoices.at(-1).additional_info.override_notification_url, 'http://site/api/webhooks/doku')
+assert.equal(invoices.at(-1).customer.phone, undefined, 'nomor terlalu pendek tidak dikirim')
+assert.equal((await db`select payment_ref from orders where id = ${order_id}`)[0].payment_ref, 'TOK' + invoices.length)
 assert.equal((await db`select count(*)::int n from order_items where order_id = ${order_id}`)[0].n, 2)
 assert.equal((await (await call(`/api/orders/${order_id}/status`)).json()).status, 'pending')
 
-// metode bayar
-const ch = await (await call('/api/payment-channels')).json()
-assert.deepEqual(ch.channels.map((c) => c.code), ['QRIS'], 'channel nonaktif disembunyikan')
+// DOKU menolak -> order yatim dihapus, pesan jelas
 const ordersBefore = (await db`select count(*)::int n from orders`)[0].n
-const rej = await call('/api/checkout', { method: 'POST', body: { slug: 'ebook-contoh', name: 'Ani', email: 'ani@mail.com', method: 'tolak' } })
-assert.equal(rej.status, 502, 'Tripay menolak -> pembayaran gagal dibuat'); assert.match((await rej.json()).error, /Channel tidak aktif/)
+const rej = await call('/api/checkout', { method: 'POST', body: { slug: 'ebook-contoh', name: 'Tolak', email: 'ani@mail.com' } })
+assert.equal(rej.status, 502); assert.match((await rej.json()).error, /order.amount must greater than 0/)
 assert.equal((await db`select count(*)::int n from orders`)[0].n, ordersBefore, 'order yatim dihapus')
-assert.equal((await call('/api/checkout', { method: 'POST', body: { slug: 'ebook-contoh', name: 'Ani', email: 'ani@mail.com', method: 'a b!' } })).status, 400, 'format metode salah')
 
 // webhook
-assert.equal((await webhook(order_id, 'PAID', { sig: 'salah' })).status, 401)
-assert.equal((await (await webhook(order_id, 'PAID', { event: 'lain' })).json()).success, true)
-assert.equal((await db`select status from orders where id = ${order_id}`)[0].status, 'pending', 'event lain diabaikan')
-assert.equal((await webhook(order_id, 'PAID', { reference: 'REFLAIN' })).status, 200)
-assert.equal((await db`select status from orders where id = ${order_id}`)[0].status, 'pending', 'reference beda diabaikan')
+assert.equal((await webhook(order_id, 'SUCCESS', { sig: 'salah' })).status, 401)
+assert.equal((await webhook(order_id, 'SUCCESS', { clientId: 'BRN-lain' })).status, 401, 'client id lain ditolak')
+assert.equal((await webhook(order_id, 'SUCCESS', { path: '/api/webhooks/lain' })).status, 401, 'signature untuk path lain ditolak')
+assert.equal((await webhook(order_id, 'FAILED')).status, 200)
+assert.equal((await db`select status from orders where id = ${order_id}`)[0].status, 'pending', 'FAILED diabaikan (pembeli bisa coba lagi)')
 assert.equal((await webhook('bukan-uuid')).status, 200)
-const okRes = await webhook(order_id)
-assert.equal(okRes.status, 200); assert.deepEqual(await okRes.json(), { success: true })
+assert.equal((await webhook(order_id)).status, 200)
 assert.equal((await webhook(order_id)).status, 200) // replay
 const lic = await db`select l.*, p.slug from licenses l join products p on p.id = l.product_id order by p.slug`
 assert.equal(lic.length, 2, 'bump ikut dapat lisensi')
@@ -150,7 +151,7 @@ assert.equal(await runReminders(), 1, 'H-1 tetap terkirim walau H-7 sudah')
 const rn = await call('/api/renew', { method: 'POST', cookie: sid, body: { slug: 'ebook-contoh' } })
 assert.equal(rn.status, 200)
 const renewal = await rn.json()
-assert.equal(invoices.at(-1).amount, '49000')
+assert.equal(invoices.at(-1).order.amount, 49000)
 assert.equal((await call('/api/renew', { method: 'POST', cookie: sid, body: { slug: 'template-contoh' } })).status, 404, 'seumur hidup tak bisa diperpanjang')
 const oldExp = new Date((await db`select expires_at from licenses where id = ${le.id}`)[0].expires_at)
 await webhook(renewal.order_id)

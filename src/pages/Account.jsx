@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react'
 import { Link } from 'react-router-dom'
-import { usePaymentChannels, rupiah } from '../lib/products'
+import { rupiah } from '../lib/products'
 import { PageLoading } from '../components/ui'
 
 const daysLeft = (iso) => Math.ceil((new Date(iso) - Date.now()) / 86400000)
@@ -8,8 +8,6 @@ const daysLeft = (iso) => Math.ceil((new Date(iso) - Date.now()) / 86400000)
 export default function Account() {
   const [state, setState] = useState({ loading: true, licenses: [], error: null })
   const [busy, setBusy] = useState(null)
-  const channels = usePaymentChannels()
-  const [method, setMethod] = useState('')
 
   useEffect(() => {
     fetch('/api/me')
@@ -24,7 +22,7 @@ export default function Account() {
   async function renew(slug) {
     setBusy(slug)
     try {
-      const r = await fetch('/api/renew', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ slug, method: method || channels[0]?.code }) })
+      const r = await fetch('/api/renew', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ slug }) })
       const d = await r.json()
       if (!r.ok) throw new Error(d.error)
       window.location.href = d.invoice_url
@@ -51,14 +49,6 @@ export default function Account() {
     <main className="max-w-2xl mx-auto px-4 py-10 sm:py-14">
       <h1 className="text-2xl sm:text-3xl font-extrabold tracking-tight">Akun Saya</h1>
       {state.licenses.length === 0 && <div className="card p-8 mt-6 text-center"><p className="text-slate-600">Belum ada produk.</p><Link to="/" className="btn btn-primary mt-4">Lihat produk</Link></div>}
-      {channels.length > 0 && state.licenses.some((l) => l.license_days) && (
-        <label className="block mt-6 text-sm">
-          <span className="text-slate-600">Metode pembayaran perpanjangan</span>
-          <select className="input mt-1 max-w-xs" value={method || channels[0].code} onChange={(e) => setMethod(e.target.value)}>
-            {channels.map((c) => <option key={c.code} value={c.code}>{c.name}</option>)}
-          </select>
-        </label>
-      )}
       <div className="mt-6 space-y-4">
         {state.licenses.map((l) => {
           const left = l.expires_at ? daysLeft(l.expires_at) : null

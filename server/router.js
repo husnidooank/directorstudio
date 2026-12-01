@@ -1,7 +1,7 @@
 import crypto from 'node:crypto'
 import {
   env, sql, json, sha256, randomToken, signSession, readSession, sessionCookie, readAdmin, adminCookie,
-  extendExpiry, createTransaction, listChannels, verifyTripayCallback, sendEmail, signedFileUrl,
+  extendExpiry, createTransaction, verifyDokuNotification, sendEmail, signedFileUrl,
 } from './lib.js'
 import { computePricing } from './pricing.js'
 import { sanitizePage } from './page.js'
@@ -37,14 +37,7 @@ async function priceFor({ slug, bump, code, kind = 'purchase' }) {
   return { product, pricing: computePricing({ product, bump: bumpProduct, coupon, kind }), coupon }
 }
 
-// Kode channel Tripay (mis. QRIS, BRIVA). Kosong -> TRIPAY_DEFAULT_METHOD atau QRIS.
-function paymentMethod(m) {
-  const code = String(m || env('TRIPAY_DEFAULT_METHOD') || 'QRIS').trim().toUpperCase()
-  if (!/^[A-Z0-9_]{2,30}$/.test(code)) throw new Error('Metode pembayaran tidak valid')
-  return code
-}
-
-async function newOrder(customer, { product, pricing, coupon }, kind, method) {
+async function newOrder(customer, { product, pricing, coupon }, kind) {
   const [o] = await sql()`
     insert into orders (product_id, customer_id, kind, customer_name, customer_email, customer_whatsapp, amount, discount, coupon_id)
     values (${product.id}, ${customer.id}, ${kind}, ${customer.name ?? customer.email}, ${customer.email}, ${customer.whatsapp},
@@ -57,7 +50,7 @@ async function newOrder(customer, { product, pricing, coupon }, kind, method) {
   try {
     trx = await createTransaction({
       orderId: o.id, amount: pricing.total, name: customer.name ?? customer.email, email: customer.email,
-      phone: customer.whatsapp, method,
+      phone: customer.whatsapp,
       description: `${kind === 'renewal' ? 'Perpanjang ' : ''}${names}`,
     })
   } catch (err) {
@@ -66,11 +59,6 @@ async function newOrder(customer, { product, pricing, coupon }, kind, method) {
   }
   await sql()`update orders set payment_ref = ${trx.reference} where id = ${o.id}`
   return { invoice_url: trx.checkout_url, order_id: o.id } // nama field dipertahankan untuk frontend
-}
-
-// GET /api/payment-channels -> daftar metode bayar aktif di Tripay
-async function paymentChannels() {
-  return json({ channels: await listChannels() })
 }
 
 const pricingView = ({ pricing }) => ({ subtotal: pricing.subtotal, discount: pricing.discount, total: pricing.total })
@@ -83,45 +71,46 @@ async function couponCheck(req) {
 
 // POST /api/checkout {slug,name,email,whatsapp,bump,coupon}
 async function checkout(req) {
-  const { slug, name, email, whatsapp, bump, coupon, method } = await body(req)
+  const { slug, name, email, whatsapp, bump, coupon } = await body(req)
   if (!slug || !name || !email) return json({ error: 'Data belum lengkap' }, 400)
-  const code = paymentMethod(method)
   const priced = await priceFor({ slug, bump: !!bump, code: coupon })
   const customer = await upsertCustomer({ email, name, whatsapp })
-  return json(await newOrder(customer, priced, 'purchase', code))
+  return json(await newOrder(customer, priced, 'purchase'))
 }
 
 // POST /api/renew {slug} (butuh login)
 async function renew(req) {
   const cid = readSession(req)
   if (!cid) return json({ error: 'Belum login' }, 401)
-  const { slug, method } = await body(req)
-  const code = paymentMethod(method)
+  const { slug } = await body(req)
   const priced = await priceFor({ slug, kind: 'renewal' })
   const [lic] = await sql()`select 1 from licenses where customer_id = ${cid} and product_id = ${priced.product.id}`
   if (!lic) return json({ error: 'Lisensi tidak ditemukan' }, 404)
   const [customer] = await sql()`select * from customers where id = ${cid}`
-  return json(await newOrder(customer, priced, 'renewal', code))
+  return json(await newOrder(customer, priced, 'renewal'))
 }
 
-// POST /api/webhooks/tripay
-// Tripay mewajibkan balasan {"success": true}; selain itu dianggap gagal dan dikirim ulang.
-async function tripayWebhook(req) {
+// POST /api/webhooks/doku
+// URL ini dikirim ke DOKU di tiap transaksi (additional_info.override_notification_url).
+async function dokuWebhook(req) {
   const raw = await req.text() // signature dihitung dari body mentah, jangan di-parse dulu
-  if (!verifyTripayCallback(raw, req.headers.get('x-callback-signature'), env('TRIPAY_PRIVATE_KEY')))
-    return json({ success: false, message: 'Invalid signature' }, 401)
-  if (req.headers.get('x-callback-event') !== 'payment_status') return json({ success: true })
+  const ok = verifyDokuNotification({
+    headers: req.headers, rawBody: raw, target: new URL(req.url).pathname,
+    clientId: env('DOKU_CLIENT_ID'), secret: env('DOKU_SECRET_KEY'),
+  })
+  if (!ok) return json({ error: 'unauthorized' }, 401)
   let evt
-  try { evt = JSON.parse(raw) } catch { return json({ success: false, message: 'Body bukan JSON' }, 400) }
-  const status = { PAID: 'paid', EXPIRED: 'expired', FAILED: 'failed' }[evt.status]
-  if (!status) return json({ success: true })
-  if (!/^[0-9a-f-]{36}$/i.test(evt.merchant_ref ?? '')) return json({ success: true })
-  const [order] = await sql()`select * from orders where id = ${evt.merchant_ref}`
-  if (!order) return json({ success: true })
-  if (order.payment_ref && evt.reference && order.payment_ref !== evt.reference) return json({ success: true })
-  if (order.status === 'paid') return json({ success: true }) // idempoten
+  try { evt = JSON.parse(raw) } catch { return json({ error: 'Body bukan JSON' }, 400) }
+  // FAILED = satu percobaan bayar gagal, pembeli masih bisa mencoba lagi di halaman DOKU -> diabaikan
+  const status = { SUCCESS: 'paid', EXPIRED: 'expired' }[evt.transaction?.status]
+  if (!status) return json({ ok: true })
+  const invoice = evt.order?.invoice_number ?? ''
+  if (!/^[0-9a-f-]{36}$/i.test(invoice)) return json({ ok: true })
+  const [order] = await sql()`select * from orders where id = ${invoice}`
+  if (!order) return json({ ok: true })
+  if (order.status === 'paid') return json({ ok: true }) // idempoten
   await sql()`update orders set status = ${status}, paid_at = ${status === 'paid' ? new Date() : null} where id = ${order.id}`
-  if (status !== 'paid') return json({ success: true })
+  if (status !== 'paid') return json({ ok: true })
 
   if (order.coupon_id) await sql()`update coupons set used_count = used_count + 1 where id = ${order.coupon_id}`
   const items = await sql()`select p.* from order_items i join products p on p.id = i.product_id where i.order_id = ${order.id}`
@@ -143,7 +132,7 @@ async function tripayWebhook(req) {
            <ul>${items.map((p) => `<li>${p.name}</li>`).join('')}</ul>
            <p><a href="${link}">Masuk ke akun &amp; download</a> (link berlaku 30 menit).</p>`,
   })
-  return json({ success: true })
+  return json({ ok: true })
 }
 
 async function loginLink(customerId) {
@@ -288,8 +277,7 @@ export async function handle(req) {
   try {
     if (m === 'POST' && pathname === '/api/checkout') return await checkout(req)
     if (m === 'POST' && pathname === '/api/renew') return await renew(req)
-    if (m === 'POST' && pathname === '/api/webhooks/tripay') return await tripayWebhook(req)
-    if (m === 'GET' && pathname === '/api/payment-channels') return await paymentChannels()
+    if (m === 'POST' && pathname === '/api/webhooks/doku') return await dokuWebhook(req)
     if (m === 'POST' && pathname === '/api/auth/magic-link') return await magicLink(req)
     if (m === 'GET' && pathname === '/api/auth/verify') return await verify(req)
     if (m === 'GET' && pathname === '/api/me') return await me(req)
@@ -315,7 +303,7 @@ export async function handle(req) {
   } catch (err) {
     if (pathname.startsWith('/api/admin/') && err.code === '23505') return json({ error: 'Slug sudah dipakai' }, 409)
     if (pathname.startsWith('/api/admin/') && err.message) return json({ error: err.message }, 400)
-    if (['/api/checkout', '/api/coupons/check', '/api/renew'].includes(pathname) && err.expose !== false && /^(Kode|Kupon|Kuota|Total|Produk|Pembayaran|Metode)/.test(err.message))
+    if (['/api/checkout', '/api/coupons/check', '/api/renew'].includes(pathname) && err.expose !== false && /^(Kode|Kupon|Kuota|Total|Produk|Pembayaran)/.test(err.message))
       return json({ error: err.message }, err.status ?? 400)
     console.error(err)
     return json({ error: 'Terjadi kesalahan server' }, 500)

@@ -1,6 +1,6 @@
 import assert from 'node:assert'
 process.env.SESSION_SECRET = 'x'.repeat(32)
-const { extendExpiry, signSession, readSession, tripaySignature, verifyTripayCallback } = await import('../server/lib.js')
+const { extendExpiry, signSession, readSession, dokuSignature, verifyDokuNotification } = await import('../server/lib.js')
 
 const now = new Date('2026-01-01T00:00:00Z')
 assert.equal(extendExpiry(null, null, now), null, 'seumur hidup')
@@ -74,15 +74,20 @@ assert.throws(() => sanitizePage(Array(31).fill({ type: 'text', body: 'x' })), /
 assert.throws(() => sanitizePage({ type: 'text' }), /tidak valid/)
 console.log('test page builder lolos')
 
-// ---- Tripay: signature (contoh angka dari dokumentasi resmi) ----
-assert.equal(
-  tripaySignature('T0001', 'INV55567', 1500000, 'ytf6ooi2gmlNPfpchd94jDOk8hRWOu'),
-  '9f167eba844d1fcb369404e2bda53702e2f78f7aa12e91da6715414e65b8c86a', 'signature transaksi sesuai dokumentasi')
-const cbBody = JSON.stringify({ reference: 'T0001', merchant_ref: 'x', status: 'PAID' })
-const cbSig = (await import('node:crypto')).createHmac('sha256', 'pk').update(cbBody).digest('hex')
-assert.equal(verifyTripayCallback(cbBody, cbSig, 'pk'), true, 'callback sah')
-assert.equal(verifyTripayCallback(cbBody + ' ', cbSig, 'pk'), false, 'body diubah ditolak')
-assert.equal(verifyTripayCallback(cbBody, cbSig, 'lain'), false, 'private key salah ditolak')
-assert.equal(verifyTripayCallback(cbBody, '', 'pk'), false, 'tanpa signature ditolak')
-assert.equal(verifyTripayCallback(cbBody, 'abc', 'pk'), false, 'signature beda panjang ditolak')
-console.log('test tripay lolos')
+// ---- DOKU: signature (angka patokan dihitung terpisah dengan Python) ----
+const dokuArgs = { clientId: 'BRN-0273-1', requestId: 'rid-1', timestamp: '2026-12-01T01:02:03Z', target: '/checkout/v1/payment',
+  body: '{"order":{"amount":20000,"invoice_number":"INV-1"}}', secret: 'SK-test' }
+const dokuSig = 'HMACSHA256=tFMDYmCocN6N+siENExxG35/7Qi4D1TMpyhJk+pteEc='
+assert.equal(dokuSignature(dokuArgs), dokuSig, 'signature DOKU sesuai hitungan independen')
+const notif = (over = {}) => verifyDokuNotification({
+  headers: new Headers({ 'client-id': 'BRN-0273-1', 'request-id': 'rid-1', 'request-timestamp': '2026-12-01T01:02:03Z', signature: dokuSig, ...over }),
+  rawBody: dokuArgs.body, target: '/checkout/v1/payment', clientId: 'BRN-0273-1', secret: 'SK-test',
+})
+assert.equal(notif(), true, 'notifikasi sah')
+assert.equal(notif({ signature: dokuSig.slice(0, -2) + 'xx' }), false, 'signature palsu ditolak')
+assert.equal(notif({ 'request-id': 'rid-2' }), false, 'header diubah ditolak')
+assert.equal(notif({ 'client-id': 'BRN-lain' }), false, 'client id beda ditolak')
+assert.equal(notif({ signature: '' }), false, 'tanpa signature ditolak')
+assert.equal(verifyDokuNotification({ headers: new Headers({ 'client-id': 'BRN-0273-1', 'request-id': 'rid-1', 'request-timestamp': '2026-12-01T01:02:03Z', signature: dokuSig }),
+  rawBody: dokuArgs.body + ' ', target: '/checkout/v1/payment', clientId: 'BRN-0273-1', secret: 'SK-test' }), false, 'body diubah ditolak')
+console.log('test doku lolos')

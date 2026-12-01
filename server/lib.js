@@ -40,54 +40,73 @@ export function extendExpiry(current, days, now = new Date()) {
 }
 
 // --- layanan eksternal ---
-// Tripay (closed payment). Sandbox kecuali TRIPAY_ENV=production.
-const tripayBase = () => (env('TRIPAY_ENV') === 'production' ? 'https://tripay.co.id/api' : 'https://tripay.co.id/api-sandbox')
-const tripayAuth = () => ({ Authorization: `Bearer ${env('TRIPAY_API_KEY')}` })
+// DOKU Checkout (halaman bayar milik DOKU, pembeli memilih metode di sana). Sandbox kecuali DOKU_ENV=production.
+const dokuBase = () => (env('DOKU_ENV') === 'production' ? 'https://api.doku.com' : 'https://api-sandbox.doku.com')
+const dokuTimestamp = () => new Date().toISOString().replace(/\.\d{3}Z$/, 'Z')
 
-// signature transaksi = HMAC-SHA256(merchant_code + merchant_ref + amount, private_key)
-export const tripaySignature = (merchantCode, merchantRef, amount, privateKey) =>
-  crypto.createHmac('sha256', privateKey).update(`${merchantCode}${merchantRef}${amount}`).digest('hex')
+// Signature Non-SNAP: HMAC-SHA256 (base64) atas komponen header + digest body, diawali "HMACSHA256="
+export function dokuSignature({ clientId, requestId, timestamp, target, body, secret }) {
+  const digest = crypto.createHash('sha256').update(body, 'utf-8').digest('base64')
+  const component = `Client-Id:${clientId}
+Request-Id:${requestId}
+Request-Timestamp:${timestamp}
+Request-Target:${target}
+Digest:${digest}`
+  return 'HMACSHA256=' + crypto.createHmac('sha256', secret).update(component, 'utf-8').digest('base64')
+}
 
-// signature callback = HMAC-SHA256(body mentah, private_key), dibandingkan dengan header X-Callback-Signature
-export function verifyTripayCallback(rawBody, signature, privateKey) {
-  if (!signature || !privateKey) return false
-  const expected = crypto.createHmac('sha256', privateKey).update(rawBody).digest('hex')
-  const a = Buffer.from(signature), b = Buffer.from(expected)
+// Verifikasi notifikasi dari DOKU: signature dihitung dari body mentah + path URL notifikasi kita.
+export function verifyDokuNotification({ headers, rawBody, target, clientId, secret }) {
+  const got = headers.get('signature')
+  if (!got || !clientId || !secret || headers.get('client-id') !== clientId) return false
+  const expected = dokuSignature({
+    clientId, requestId: headers.get('request-id') ?? '', timestamp: headers.get('request-timestamp') ?? '',
+    target, body: rawBody, secret,
+  })
+  const a = Buffer.from(got), b = Buffer.from(expected)
   return a.length === b.length && crypto.timingSafeEqual(a, b)
 }
 
-let channelCache = { at: 0, list: null }
-export async function listChannels() {
-  if (channelCache.list && Date.now() - channelCache.at < 5 * 60e3) return channelCache.list
-  const res = await fetch(`${tripayBase()}/merchant/payment-channel`, { headers: tripayAuth() })
-  const data = await res.json().catch(() => ({}))
-  if (!res.ok || !data.success) throw new Error(data.message || 'Tripay error')
-  const list = data.data.filter((c) => c.active).map((c) => ({ code: c.code, name: c.name, group: c.group }))
-  channelCache = { at: Date.now(), list }
-  return list
-}
-
-export async function createTransaction({ orderId, amount, name, email, phone, method, description }) {
-  const merchantCode = env('TRIPAY_MERCHANT_CODE')
-  const form = new URLSearchParams({
-    method,
-    merchant_ref: orderId,
-    amount: String(amount),
-    customer_name: name,
-    customer_email: email,
-    'order_items[0][name]': description.slice(0, 120),
-    'order_items[0][price]': String(amount),
-    'order_items[0][quantity]': '1',
-    return_url: `${env('SITE_URL')}/thanks?o=${orderId}`,
-    callback_url: `${env('SITE_URL')}/api/webhooks/tripay`,
-    expired_time: String(Math.floor(Date.now() / 1000) + 24 * 3600),
-    signature: tripaySignature(merchantCode, orderId, amount, env('TRIPAY_PRIVATE_KEY')),
+export async function createTransaction({ orderId, amount, name, email, phone, description }) {
+  const clientId = env('DOKU_CLIENT_ID')
+  const methods = (env('DOKU_PAYMENT_METHODS') || '').split(',').map((m) => m.trim()).filter(Boolean) // opsional: batasi metode
+  const customerName = String(name ?? '').replace(/[^\p{L}\s]/gu, ' ').replace(/\s+/g, ' ').trim().slice(0, 255) // DOKU: huruf saja
+  const body = JSON.stringify({
+    order: {
+      amount,
+      invoice_number: orderId,
+      callback_url: `${env('SITE_URL')}/thanks?o=${orderId}`,
+      line_items: [{ name: description.slice(0, 100), price: amount, quantity: 1 }],
+    },
+    payment: { payment_due_date: 24 * 60, ...(methods.length ? { payment_method_types: methods } : {}) },
+    customer: {
+      ...(customerName ? { name: customerName } : {}),
+      email,
+      ...(/^\d{8,16}$/.test(phone ?? '') ? { phone } : {}),
+    },
+    additional_info: { override_notification_url: `${env('SITE_URL')}/api/webhooks/doku` },
   })
-  if (phone) form.set('customer_phone', phone)
-  const res = await fetch(`${tripayBase()}/transaction/create`, { method: 'POST', headers: tripayAuth(), body: form })
+  const requestId = crypto.randomUUID()
+  const timestamp = dokuTimestamp()
+  const target = '/checkout/v1/payment'
+  const res = await fetch(`${dokuBase()}${target}`, {
+    method: 'POST',
+    headers: {
+      'Content-Type': 'application/json',
+      'Client-Id': clientId,
+      'Request-Id': requestId,
+      'Request-Timestamp': timestamp,
+      Signature: dokuSignature({ clientId, requestId, timestamp, target, body, secret: env('DOKU_SECRET_KEY') }),
+    },
+    body,
+  })
   const data = await res.json().catch(() => ({}))
-  if (!res.ok || !data.success) throw Object.assign(new Error(`Pembayaran gagal dibuat: ${data.message || 'Tripay error'}`), { status: 502 })
-  return { reference: data.data.reference, checkout_url: data.data.checkout_url }
+  const url = data.response?.payment?.url
+  if (!res.ok || !url) {
+    const why = data.error_messages?.join(', ') || data.message?.join?.(', ') || 'DOKU error'
+    throw Object.assign(new Error(`Pembayaran gagal dibuat: ${why}`), { status: 502 })
+  }
+  return { reference: data.response.payment.token_id ?? null, checkout_url: url }
 }
 
 export async function sendEmail({ to, subject, html }) {

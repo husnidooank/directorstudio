@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react'
 import { Link, useParams } from 'react-router-dom'
-import { useProduct, usePaymentChannels, rupiah } from '../lib/products'
+import { useProduct, rupiah } from '../lib/products'
 import { track } from '../lib/pixel'
 import { PageLoading } from '../components/ui'
 
@@ -29,8 +29,6 @@ export default function Checkout() {
   const [price, setPrice] = useState(null) // {subtotal, discount, total} dari server
   const [couponMsg, setCouponMsg] = useState('')
   const [status, setStatus] = useState('idle')
-  const channels = usePaymentChannels()
-  const [method, setMethod] = useState('')
   const set = (k) => (e) => setForm({ ...form, [k]: e.target.value })
 
   useEffect(() => { if (p) track('InitiateCheckout', { value: p.price, name: p.name }) }, [p])
@@ -49,7 +47,7 @@ export default function Checkout() {
     e.preventDefault()
     setStatus('loading')
     try {
-      const d = await post('/api/checkout', { slug, ...form, bump, coupon: applied, method: method || channels[0]?.code })
+      const d = await post('/api/checkout', { slug, ...form, bump, coupon: applied })
       window.location.href = d.invoice_url
     } catch (err) {
       setStatus('error:' + err.message)
@@ -83,20 +81,13 @@ export default function Checkout() {
           <Field label="No. WhatsApp" hint="Format 628xxx.">
             <input required type="tel" inputMode="numeric" autoComplete="tel" placeholder="628123456789" className="input" value={form.whatsapp} onChange={set('whatsapp')} />
           </Field>
-          {channels.length > 0 && (
-            <Field label="Metode pembayaran">
-              <select className="input" value={method || channels[0].code} onChange={(e) => setMethod(e.target.value)}>
-                {channels.map((c) => <option key={c.code} value={c.code}>{c.name}</option>)}
-              </select>
-            </Field>
-          )}
           <button disabled={busy} className="btn btn-primary w-full text-lg">
             {busy ? 'Memproses...' : `Bayar ${rupiah(total)}`}
           </button>
           {status.startsWith('error:') && (
             <p className="rounded-xl bg-red-50 border border-red-200 text-red-700 text-sm px-3.5 py-2.5" role="alert">{status.slice(6)}</p>
           )}
-          <p className="text-xs text-slate-500 text-center">Kamu akan diarahkan ke halaman pembayaran yang aman.</p>
+          <p className="text-xs text-slate-500 text-center">Kamu akan diarahkan ke halaman pembayaran yang aman untuk memilih metode bayar (QRIS, virtual account, e-wallet, dll).</p>
         </form>
 
         <aside className="space-y-4 md:sticky md:top-24 max-md:order-first">
