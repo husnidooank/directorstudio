@@ -25,3 +25,9 @@ export const useProduct = (slug) => {
   const s = useFetch(`/api/products/${slug}`)
   return { ...s, product: s.data?.product ?? null }
 }
+
+// Metode bayar aktif dari Tripay. Kalau gagal dimuat, daftar kosong dan server memakai metode bawaan.
+export const usePaymentChannels = () => {
+  const s = useFetch('/api/payment-channels')
+  return s.data?.channels ?? []
+}

@@ -1,19 +1,21 @@
 # DapurPromo
 
-Toko produk digital pribadi: katalog, checkout Xendit, lisensi + perpanjangan, portal customer, kupon, order bump, pixel Meta/TikTok, reminder expired via email, dashboard admin.
+Toko produk digital pribadi: katalog, checkout Tripay (QRIS, VA, e-wallet; bisa untuk perorangan), lisensi + perpanjangan, portal customer, kupon, order bump, pixel Meta/TikTok, reminder expired via email, dashboard admin.
 
-Stack: Vite + React (frontend), handler `Request → Response` di `server/` (dipasang sebagai Netlify Functions), Postgres (Supabase), Xendit, Resend.
+Stack: Vite + React (frontend), handler `Request → Response` di `server/` (dipasang sebagai Netlify Functions), Postgres (Supabase), Tripay, Resend.
 
 ## Setup (urut)
 
 1. **Database**: buat project Supabase. Di SQL editor jalankan `db/schema.sql`, lalu `db/seed.sql` (contoh produk, boleh dihapus).
 2. **Storage**: bucket **private** bernama `products`. Upload file produk, lalu isi nama file di kolom "Path file" pada form produk di `/admin`.
 3. **Email**: akun Resend, verifikasi domain pengirim, isi `RESEND_API_KEY` dan `EMAIL_FROM`.
-4. **Xendit**: ambil secret key (mulai dari mode test) dan verification token webhook.
+4. **Tripay**: daftar akun, ambil `API Key`, `Private Key`, dan `Merchant Code` (mulai dari mode sandbox: Simulator > Merchant > Detail), isi `TRIPAY_API_KEY`, `TRIPAY_PRIVATE_KEY`, `TRIPAY_MERCHANT_CODE`. `TRIPAY_ENV=sandbox` sampai siap live.
 5. **Netlify**: hubungkan repo, isi semua variabel di `.env.example` (Site settings → Environment variables). `DATABASE_URL` pakai connection pooler Supabase.
-6. **Webhook**: di Xendit, set callback invoice (paid & expired) ke `https://<domain>/api/webhooks/xendit`.
+6. **Webhook**: di Tripay (Merchant > Opsi > Edit) set URL callback ke `https://<domain>/api/webhooks/tripay`. URL ini juga dikirim di tiap transaksi. Tes dengan Callback Tester Tripay.
 7. **Tes**: beli produk dengan akun test, cek email masuk, login lewat `/login`, coba download dan perpanjang. Masuk `/admin` pakai `ADMIN_PASSWORD`.
-8. Ganti ke key Xendit live setelah semuanya jalan.
+8. Ganti ke key Tripay production dan `TRIPAY_ENV=production` setelah semuanya jalan.
+
+Database lama (dari versi Xendit)? Jalankan sekali `db/migrate-tripay.sql` (rename kolom `xendit_invoice_id` jadi `payment_ref`).
 
 ## Development lokal
 
@@ -32,7 +34,7 @@ npm test                                                      # logika murni + r
 DATABASE_URL=postgres://... npm run test:integration          # butuh Postgres kosong berisi schema.sql + seed.sql
 ```
 
-Test integrasi me-mock Xendit, Resend, dan Supabase Storage.
+Test integrasi me-mock Tripay, Resend, dan Supabase Storage.
 
 ## Pindah hosting sendiri
 

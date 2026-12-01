@@ -40,26 +40,54 @@ export function extendExpiry(current, days, now = new Date()) {
 }
 
 // --- layanan eksternal ---
-export async function createInvoice({ orderId, amount, email, description }) {
-  const res = await fetch('https://api.xendit.co/v2/invoices', {
-    method: 'POST',
-    headers: {
-      Authorization: 'Basic ' + Buffer.from(env('XENDIT_SECRET_KEY') + ':').toString('base64'),
-      'Content-Type': 'application/json',
-    },
-    body: JSON.stringify({
-      external_id: orderId,
-      amount,
-      payer_email: email,
-      description,
-      currency: 'IDR',
-      success_redirect_url: `${env('SITE_URL')}/thanks?o=${orderId}`,
-      failure_redirect_url: `${env('SITE_URL')}/`,
-    }),
+// Tripay (closed payment). Sandbox kecuali TRIPAY_ENV=production.
+const tripayBase = () => (env('TRIPAY_ENV') === 'production' ? 'https://tripay.co.id/api' : 'https://tripay.co.id/api-sandbox')
+const tripayAuth = () => ({ Authorization: `Bearer ${env('TRIPAY_API_KEY')}` })
+
+// signature transaksi = HMAC-SHA256(merchant_code + merchant_ref + amount, private_key)
+export const tripaySignature = (merchantCode, merchantRef, amount, privateKey) =>
+  crypto.createHmac('sha256', privateKey).update(`${merchantCode}${merchantRef}${amount}`).digest('hex')
+
+// signature callback = HMAC-SHA256(body mentah, private_key), dibandingkan dengan header X-Callback-Signature
+export function verifyTripayCallback(rawBody, signature, privateKey) {
+  if (!signature || !privateKey) return false
+  const expected = crypto.createHmac('sha256', privateKey).update(rawBody).digest('hex')
+  const a = Buffer.from(signature), b = Buffer.from(expected)
+  return a.length === b.length && crypto.timingSafeEqual(a, b)
+}
+
+let channelCache = { at: 0, list: null }
+export async function listChannels() {
+  if (channelCache.list && Date.now() - channelCache.at < 5 * 60e3) return channelCache.list
+  const res = await fetch(`${tripayBase()}/merchant/payment-channel`, { headers: tripayAuth() })
+  const data = await res.json().catch(() => ({}))
+  if (!res.ok || !data.success) throw new Error(data.message || 'Tripay error')
+  const list = data.data.filter((c) => c.active).map((c) => ({ code: c.code, name: c.name, group: c.group }))
+  channelCache = { at: Date.now(), list }
+  return list
+}
+
+export async function createTransaction({ orderId, amount, name, email, phone, method, description }) {
+  const merchantCode = env('TRIPAY_MERCHANT_CODE')
+  const form = new URLSearchParams({
+    method,
+    merchant_ref: orderId,
+    amount: String(amount),
+    customer_name: name,
+    customer_email: email,
+    'order_items[0][name]': description.slice(0, 120),
+    'order_items[0][price]': String(amount),
+    'order_items[0][quantity]': '1',
+    return_url: `${env('SITE_URL')}/thanks?o=${orderId}`,
+    callback_url: `${env('SITE_URL')}/api/webhooks/tripay`,
+    expired_time: String(Math.floor(Date.now() / 1000) + 24 * 3600),
+    signature: tripaySignature(merchantCode, orderId, amount, env('TRIPAY_PRIVATE_KEY')),
   })
-  const data = await res.json()
-  if (!res.ok) throw new Error(data.message || 'Xendit error')
-  return data // { id, invoice_url }
+  if (phone) form.set('customer_phone', phone)
+  const res = await fetch(`${tripayBase()}/transaction/create`, { method: 'POST', headers: tripayAuth(), body: form })
+  const data = await res.json().catch(() => ({}))
+  if (!res.ok || !data.success) throw Object.assign(new Error(`Pembayaran gagal dibuat: ${data.message || 'Tripay error'}`), { status: 502 })
+  return { reference: data.data.reference, checkout_url: data.data.checkout_url }
 }
 
 export async function sendEmail({ to, subject, html }) {

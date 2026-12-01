@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react'
 import { Link, useParams } from 'react-router-dom'
-import { useProduct, rupiah } from '../lib/products'
+import { useProduct, usePaymentChannels, rupiah } from '../lib/products'
 import { track } from '../lib/pixel'
 
 const post = async (url, payload) => {
@@ -20,6 +20,8 @@ export default function Checkout() {
   const [price, setPrice] = useState(null) // {subtotal, discount, total} dari server
   const [couponMsg, setCouponMsg] = useState('')
   const [status, setStatus] = useState('idle')
+  const channels = usePaymentChannels()
+  const [method, setMethod] = useState('')
   const set = (k) => (e) => setForm({ ...form, [k]: e.target.value })
 
   useEffect(() => { if (p) track('InitiateCheckout', { value: p.price, name: p.name }) }, [p])
@@ -38,7 +40,7 @@ export default function Checkout() {
     e.preventDefault()
     setStatus('loading')
     try {
-      const d = await post('/api/checkout', { slug, ...form, bump, coupon: applied })
+      const d = await post('/api/checkout', { slug, ...form, bump, coupon: applied, method: method || channels[0]?.code })
       window.location.href = d.invoice_url
     } catch (err) {
       setStatus('error:' + err.message)
@@ -83,6 +85,11 @@ export default function Checkout() {
         <input required placeholder="Nama lengkap" className={input} value={form.name} onChange={set('name')} />
         <input required type="email" placeholder="Email (file dikirim ke sini)" className={input} value={form.email} onChange={set('email')} />
         <input required placeholder="No. WhatsApp (628xxx)" className={input} value={form.whatsapp} onChange={set('whatsapp')} />
+        {channels.length > 0 && (
+          <select className={input} value={method || channels[0].code} onChange={(e) => setMethod(e.target.value)} aria-label="Metode pembayaran">
+            {channels.map((c) => <option key={c.code} value={c.code}>{c.name}</option>)}
+          </select>
+        )}
         <button disabled={status === 'loading'} className="w-full bg-indigo-600 text-white py-3 rounded-lg font-semibold disabled:opacity-50">
           {status === 'loading' ? 'Memproses...' : `Bayar ${rupiah(total)}`}
         </button>

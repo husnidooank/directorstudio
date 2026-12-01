@@ -1,12 +1,14 @@
 import { useEffect, useState } from 'react'
 import { Link } from 'react-router-dom'
-import { rupiah } from '../lib/products'
+import { usePaymentChannels, rupiah } from '../lib/products'
 
 const daysLeft = (iso) => Math.ceil((new Date(iso) - Date.now()) / 86400000)
 
 export default function Account() {
   const [state, setState] = useState({ loading: true, licenses: [], error: null })
   const [busy, setBusy] = useState(null)
+  const channels = usePaymentChannels()
+  const [method, setMethod] = useState('')
 
   useEffect(() => {
     fetch('/api/me')
@@ -21,7 +23,7 @@ export default function Account() {
   async function renew(slug) {
     setBusy(slug)
     try {
-      const r = await fetch('/api/renew', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ slug }) })
+      const r = await fetch('/api/renew', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ slug, method: method || channels[0]?.code }) })
       const d = await r.json()
       if (!r.ok) throw new Error(d.error)
       window.location.href = d.invoice_url
@@ -40,6 +42,14 @@ export default function Account() {
     <main className="max-w-2xl mx-auto px-4 py-12">
       <h1 className="text-2xl font-bold">Akun Saya</h1>
       {state.licenses.length === 0 && <p className="mt-6 text-slate-600">Belum ada produk.</p>}
+      {channels.length > 0 && state.licenses.some((l) => l.license_days) && (
+        <label className="block mt-6 text-sm">
+          <span className="text-slate-600">Metode pembayaran perpanjangan</span>
+          <select className="block mt-1 border rounded-lg px-3 py-2" value={method || channels[0].code} onChange={(e) => setMethod(e.target.value)}>
+            {channels.map((c) => <option key={c.code} value={c.code}>{c.name}</option>)}
+          </select>
+        </label>
+      )}
       <div className="mt-6 space-y-4">
         {state.licenses.map((l) => {
           const left = l.expires_at ? daysLeft(l.expires_at) : null

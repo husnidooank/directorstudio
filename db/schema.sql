@@ -51,7 +51,7 @@ create table orders (
   discount integer not null default 0,
   coupon_id uuid references coupons(id),
   status text not null default 'pending',  -- pending | paid | expired | failed
-  xendit_invoice_id text unique,
+  payment_ref text unique,               -- referensi transaksi Tripay
   paid_at timestamptz,
   created_at timestamptz default now()
 );
