@@ -7,10 +7,19 @@ Object.assign(process.env, {
   SESSION_SECRET: 's'.repeat(32), ADMIN_PASSWORD: 'adm', SITE_URL: 'http://site', DOKU_CLIENT_ID: 'BRN-1', DOKU_SECRET_KEY: 'sk',
   RESEND_API_KEY: 'r', EMAIL_FROM: 'x@y.z', SUPABASE_URL: 'http://sb', SUPABASE_SERVICE_KEY: 's',
 })
-const emails = []; const invoices = []
+const emails = []; const invoices = []; const statusCalls = []; const dokuStatus = {}; let dokuDown = false
 const realFetch = globalThis.fetch
 globalThis.fetch = async (url, init = {}) => {
   url = String(url)
+  if (url.includes('/orders/v1/status/')) {
+    const invoice = url.split('/orders/v1/status/')[1]
+    const h = init.headers
+    const comp = `Client-Id:${h['Client-Id']}\nRequest-Id:${h['Request-Id']}\nRequest-Timestamp:${h['Request-Timestamp']}\nRequest-Target:/orders/v1/status/${invoice}`
+    assert.equal(h.Signature, 'HMACSHA256=' + nodeCrypto.createHmac('sha256', 'sk').update(comp).digest('base64'), 'signature cek status benar')
+    statusCalls.push(invoice)
+    if (dokuDown) return Response.json({ error: 'x' }, { status: 500 })
+    return Response.json({ order: { invoice_number: invoice }, transaction: { status: dokuStatus[invoice] ?? 'PENDING' } })
+  }
   if (url.includes('/checkout/v1/payment')) {
     const b = JSON.parse(init.body); invoices.push(b)
     if (b.customer.name === 'Tolak') return Response.json({ error_messages: ['order.amount must greater than 0'] }, { status: 400 })
@@ -163,9 +172,38 @@ assert.equal((await db`select reminded_1d from licenses where id = ${le.id}`)[0]
 await db`update licenses set expires_at = now() - interval '1 day' where id = ${le.id}`
 assert.equal((await call('/api/download/ebook-contoh', { cookie: sid })).status, 403)
 
+// cadangan: notifikasi DOKU tidak sampai -> status dicek langsung ke DOKU
+const fb = await (await call('/api/checkout', { method: 'POST', body: { slug: 'template-contoh', name: 'Cici', email: 'cici@mail.com', whatsapp: '6281234567890' } })).json()
+assert.equal(invoices.at(-1).customer.phone, '6281234567890', 'nomor valid dikirim')
+assert.equal((await (await call(`/api/orders/${fb.order_id}/status`)).json()).status, 'pending', 'DOKU masih PENDING -> tetap pending')
+dokuDown = true
+assert.equal((await (await call(`/api/orders/${fb.order_id}/status`)).json()).status, 'pending', 'DOKU error -> tidak pecah, tetap pending')
+dokuDown = false
+const emailsBefore = emails.length
+dokuStatus[fb.order_id] = 'SUCCESS'
+// webhook dan cek status bersamaan: hanya satu yang memproses
+const [r1, r2] = await Promise.all([call(`/api/orders/${fb.order_id}/status`), webhook(fb.order_id)])
+assert.equal(r2.status, 200); assert.equal((await r1.json()).status, 'paid')
+assert.equal((await (await call(`/api/orders/${fb.order_id}/status`)).json()).status, 'paid')
+assert.equal(emails.length, emailsBefore + 1, 'email hanya satu kali walau dua jalur bersamaan')
+assert.equal((await db`select count(*)::int n from licenses l join customers c on c.id = l.customer_id where c.email = 'cici@mail.com'`)[0].n, 1)
+const callsBefore = statusCalls.length
+await call(`/api/orders/${fb.order_id}/status`)
+assert.equal(statusCalls.length, callsBefore, 'order yang sudah lunas tidak ditanyakan ke DOKU lagi')
+
+// rekonsiliasi terjadwal: order pending yang sudah lewat 2 menit dicek ke DOKU
+const rc = await (await call('/api/checkout', { method: 'POST', body: { slug: 'template-contoh', name: 'Dedi', email: 'dedi@mail.com' } })).json()
+await db`update orders set created_at = now() - interval '10 minutes' where id = ${rc.order_id}`
+dokuStatus[rc.order_id] = 'SUCCESS'
+const { reconcilePending } = await import('../server/payments.js')
+assert.equal(await reconcilePending(), 1)
+assert.equal((await db`select status from orders where id = ${rc.order_id}`)[0].status, 'paid')
+assert.equal(await reconcilePending(), 0, 'tidak ada lagi yang pending')
+dokuStatus[rc.order_id] = undefined
+
 // statistik admin
 const st = (await (await call('/api/admin/orders', { cookie: adm })).json()).stats
-assert.equal(st.paid, 2); assert.equal(st.revenue, 134100 + 49000)
+assert.equal(st.paid, 4); assert.equal(st.revenue, 134100 + 49000 + 149000 * 2)
 
 console.log('integrasi lolos')
 await db.end()

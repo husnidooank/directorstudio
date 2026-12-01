@@ -1,13 +1,13 @@
 import crypto from 'node:crypto'
 import {
-  env, sql, json, sha256, randomToken, signSession, readSession, sessionCookie, readAdmin, adminCookie,
-  extendExpiry, createTransaction, verifyDokuNotification, sendEmail, signedFileUrl,
+  env, sql, json, sha256, signSession, readSession, sessionCookie, readAdmin, adminCookie,
+  createTransaction, verifyDokuNotification, sendEmail, signedFileUrl,
 } from './lib.js'
+import { settleOrder, syncOrderWithDoku, loginLink, ORDER_STATUS } from './payments.js'
 import { computePricing } from './pricing.js'
 import { sanitizePage } from './page.js'
 
 const body = (req) => req.json().catch(() => ({}))
-const rupiah = (n) => 'Rp ' + n.toLocaleString('id-ID')
 
 async function upsertCustomer({ email, name, whatsapp }) {
   const [c] = await sql()`
@@ -101,45 +101,12 @@ async function dokuWebhook(req) {
   if (!ok) return json({ error: 'unauthorized' }, 401)
   let evt
   try { evt = JSON.parse(raw) } catch { return json({ error: 'Body bukan JSON' }, 400) }
-  // FAILED = satu percobaan bayar gagal, pembeli masih bisa mencoba lagi di halaman DOKU -> diabaikan
-  const status = { SUCCESS: 'paid', EXPIRED: 'expired' }[evt.transaction?.status]
-  if (!status) return json({ ok: true })
+  const status = ORDER_STATUS[evt.transaction?.status]
+  if (!status) return json({ ok: true }) // FAILED/PENDING dan lainnya diabaikan
   const invoice = evt.order?.invoice_number ?? ''
   if (!/^[0-9a-f-]{36}$/i.test(invoice)) return json({ ok: true })
-  const [order] = await sql()`select * from orders where id = ${invoice}`
-  if (!order) return json({ ok: true })
-  if (order.status === 'paid') return json({ ok: true }) // idempoten
-  await sql()`update orders set status = ${status}, paid_at = ${status === 'paid' ? new Date() : null} where id = ${order.id}`
-  if (status !== 'paid') return json({ ok: true })
-
-  if (order.coupon_id) await sql()`update coupons set used_count = used_count + 1 where id = ${order.coupon_id}`
-  const items = await sql()`select p.* from order_items i join products p on p.id = i.product_id where i.order_id = ${order.id}`
-  for (const product of items) {
-    const [existing] = await sql()`select * from licenses where customer_id = ${order.customer_id} and product_id = ${product.id}`
-    const expires = extendExpiry(existing?.expires_at, product.license_days)
-    await sql()`
-      insert into licenses (customer_id, product_id, expires_at, status, license_key)
-      values (${order.customer_id}, ${product.id}, ${expires}, 'active',
-              ${product.has_license_key ? randomToken().slice(0, 24).toUpperCase() : null})
-      on conflict (customer_id, product_id) do update
-        set expires_at = ${expires}, status = 'active', reminded_7d = false, reminded_1d = false`
-  }
-  const link = await loginLink(order.customer_id)
-  await sendEmail({
-    to: order.customer_email,
-    subject: `Pembayaran berhasil di DapurPromo`,
-    html: `<p>Terima kasih! Akses berikut sudah aktif (${rupiah(order.amount)}):</p>
-           <ul>${items.map((p) => `<li>${p.name}</li>`).join('')}</ul>
-           <p><a href="${link}">Masuk ke akun &amp; download</a> (link berlaku 30 menit).</p>`,
-  })
+  await settleOrder(invoice, status)
   return json({ ok: true })
-}
-
-async function loginLink(customerId) {
-  const token = randomToken()
-  await sql()`insert into login_tokens (token_hash, customer_id, expires_at)
-              values (${sha256(token)}, ${customerId}, ${new Date(Date.now() + 30 * 60e3)})`
-  return `${env('SITE_URL')}/api/auth/verify?token=${token}`
 }
 
 // POST /api/auth/magic-link {email}
@@ -207,7 +174,13 @@ const config = () => json({ metaPixelId: env('META_PIXEL_ID') || null, tiktokPix
 // Status order publik (id acak, tak bisa ditebak) untuk event Purchase di halaman thanks
 async function orderStatus(id) {
   if (!/^[0-9a-f-]{36}$/.test(id)) return json({ error: 'Not found' }, 404)
-  const [o] = await sql()`select status, amount, kind from orders where id = ${id}`
+  const read = async () => (await sql()`select status, amount, kind from orders where id = ${id}`)[0]
+  let o = await read()
+  if (o?.status === 'pending') {
+    // Cadangan kalau notifikasi DOKU tidak sampai: tanya DOKU langsung
+    await syncOrderWithDoku(id)
+    o = await read()
+  }
   return o ? json(o) : json({ error: 'Not found' }, 404)
 }
 

@@ -90,4 +90,7 @@ assert.equal(notif({ 'client-id': 'BRN-lain' }), false, 'client id beda ditolak'
 assert.equal(notif({ signature: '' }), false, 'tanpa signature ditolak')
 assert.equal(verifyDokuNotification({ headers: new Headers({ 'client-id': 'BRN-0273-1', 'request-id': 'rid-1', 'request-timestamp': '2026-12-01T01:02:03Z', signature: dokuSig }),
   rawBody: dokuArgs.body + ' ', target: '/checkout/v1/payment', clientId: 'BRN-0273-1', secret: 'SK-test' }), false, 'body diubah ditolak')
+assert.equal(
+  dokuSignature({ clientId: 'BRN-0273-1', requestId: 'rid-2', timestamp: '2026-12-01T01:02:03Z', target: '/orders/v1/status/INV-1', secret: 'SK-test' }),
+  'HMACSHA256=BZ2Km1mNNy9qPNwb3U9Ov7MqEyN4DHO55RcRIyJyvVo=', 'signature GET (tanpa Digest) sesuai hitungan independen')
 console.log('test doku lolos')

@@ -20,7 +20,7 @@ export default function Thanks() {
         try {
           if (!localStorage.getItem(key)) { localStorage.setItem(key, '1'); track('Purchase', { value: o.amount }) }
         } catch { track('Purchase', { value: o.amount }) }
-      } else if (++tries < 10) timer = setTimeout(poll, 3000)
+      } else if (++tries < 20) timer = setTimeout(poll, 3000)
       else setStatus('pending')
     }
     poll()

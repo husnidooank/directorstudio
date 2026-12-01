@@ -11,7 +11,7 @@ Stack: Vite + React (frontend), handler `Request → Response` di `server/` (dip
 3. **Email**: akun Resend, verifikasi domain pengirim, isi `RESEND_API_KEY` dan `EMAIL_FROM`.
 4. **DOKU**: daftar di dashboard.doku.com (bisa perorangan). Ambil `Client ID` dan `Secret Key` dari Back Office, isi `DOKU_CLIENT_ID` dan `DOKU_SECRET_KEY`. Pakai `DOKU_ENV=sandbox` (akun sandbox terpisah di sandbox.doku.com) sampai verifikasi bisnis selesai dan siap live.
 5. **Netlify**: hubungkan repo, isi semua variabel di `.env.example` (Site settings → Environment variables). `DATABASE_URL` pakai connection pooler Supabase.
-6. **Webhook**: URL notifikasi `https://<domain>/api/webhooks/doku` sudah dikirim di tiap transaksi, jadi tidak wajib diatur. Sebagai cadangan, isi juga di DOKU Back Office > Settings > Payment Settings (tiap kanal pembayaran).
+6. **Webhook**: URL notifikasi `https://<domain>/api/webhooks/doku` sudah dikirim di tiap transaksi, jadi tidak wajib diatur. Sebagai cadangan, isi juga di DOKU Back Office > Settings > Payment Settings (tiap kanal pembayaran). Kalau notifikasi tidak sampai, toko tetap mengonfirmasi pembayaran sendiri: halaman Terima kasih dan fungsi terjadwal `netlify/functions/reconcile.js` (tiap 15 menit) menanyakan status order yang masih pending langsung ke DOKU.
 7. **Tes**: beli produk dengan akun test, cek email masuk, login lewat `/login`, coba download dan perpanjang. Masuk `/admin` pakai `ADMIN_PASSWORD`.
 8. Ganti ke key DOKU production dan `DOKU_ENV=production` setelah semuanya jalan.
 

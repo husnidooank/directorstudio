@@ -44,14 +44,15 @@ export function extendExpiry(current, days, now = new Date()) {
 const dokuBase = () => (env('DOKU_ENV') === 'production' ? 'https://api.doku.com' : 'https://api-sandbox.doku.com')
 const dokuTimestamp = () => new Date().toISOString().replace(/\.\d{3}Z$/, 'Z')
 
-// Signature Non-SNAP: HMAC-SHA256 (base64) atas komponen header + digest body, diawali "HMACSHA256="
+// Signature Non-SNAP: HMAC-SHA256 (base64) atas komponen header (+ digest body untuk POST), diawali "HMACSHA256="
+// Request GET tidak punya body, jadi komponen Digest dihilangkan.
 export function dokuSignature({ clientId, requestId, timestamp, target, body, secret }) {
-  const digest = crypto.createHash('sha256').update(body, 'utf-8').digest('base64')
-  const component = `Client-Id:${clientId}
+  let component = `Client-Id:${clientId}
 Request-Id:${requestId}
 Request-Timestamp:${timestamp}
-Request-Target:${target}
-Digest:${digest}`
+Request-Target:${target}`
+  if (body !== undefined) component += `
+Digest:${crypto.createHash('sha256').update(body, 'utf-8').digest('base64')}`
   return 'HMACSHA256=' + crypto.createHmac('sha256', secret).update(component, 'utf-8').digest('base64')
 }
 
@@ -107,6 +108,25 @@ export async function createTransaction({ orderId, amount, name, email, phone, d
     throw Object.assign(new Error(`Pembayaran gagal dibuat: ${why}`), { status: 502 })
   }
   return { reference: data.response.payment.token_id ?? null, checkout_url: url }
+}
+
+// Cek status transaksi ke DOKU berdasarkan invoice (= id order). Mengembalikan teks status (SUCCESS, PENDING, EXPIRED, ...) atau null.
+export async function getDokuStatus(invoice) {
+  const clientId = env('DOKU_CLIENT_ID')
+  const requestId = crypto.randomUUID()
+  const timestamp = dokuTimestamp()
+  const target = `/orders/v1/status/${invoice}`
+  const res = await fetch(`${dokuBase()}${target}`, {
+    headers: {
+      'Client-Id': clientId,
+      'Request-Id': requestId,
+      'Request-Timestamp': timestamp,
+      Signature: dokuSignature({ clientId, requestId, timestamp, target, secret: env('DOKU_SECRET_KEY') }),
+    },
+  })
+  if (!res.ok) return null
+  const data = await res.json().catch(() => ({}))
+  return data.transaction?.status ?? data.response?.transaction?.status ?? null
 }
 
 export async function sendEmail({ to, subject, html }) {
