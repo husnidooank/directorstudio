@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react'
 import { Link } from 'react-router-dom'
 import { usePaymentChannels, rupiah } from '../lib/products'
+import { PageLoading } from '../components/ui'
 
 const daysLeft = (iso) => Math.ceil((new Date(iso) - Date.now()) / 86400000)
 
@@ -33,19 +34,27 @@ export default function Account() {
     }
   }
 
-  if (state.loading) return <main className="p-8">Memuat...</main>
+  if (state.loading) return <PageLoading />
   if (state.error === 'login')
-    return <main className="max-w-md mx-auto px-4 py-16 text-center">Silakan <Link to="/login" className="underline">masuk</Link> dulu.</main>
-  if (state.error) return <main className="p-8">Terjadi kesalahan. Coba lagi nanti.</main>
+    return (
+      <main className="max-w-md mx-auto px-4 py-16 sm:py-20">
+        <div className="card p-8 text-center">
+          <h1 className="text-xl font-bold">Masuk untuk melihat produkmu</h1>
+          <p className="mt-2 text-slate-600 text-sm">Download dan perpanjangan ada di akunmu.</p>
+          <Link to="/login" className="btn btn-primary mt-5">Masuk</Link>
+        </div>
+      </main>
+    )
+  if (state.error) return <main className="max-w-md mx-auto px-4 py-20 text-center text-slate-600" role="alert">Terjadi kesalahan. Coba lagi nanti.</main>
 
   return (
-    <main className="max-w-2xl mx-auto px-4 py-12">
-      <h1 className="text-2xl font-bold">Akun Saya</h1>
-      {state.licenses.length === 0 && <p className="mt-6 text-slate-600">Belum ada produk.</p>}
+    <main className="max-w-2xl mx-auto px-4 py-10 sm:py-14">
+      <h1 className="text-2xl sm:text-3xl font-extrabold tracking-tight">Akun Saya</h1>
+      {state.licenses.length === 0 && <div className="card p-8 mt-6 text-center"><p className="text-slate-600">Belum ada produk.</p><Link to="/" className="btn btn-primary mt-4">Lihat produk</Link></div>}
       {channels.length > 0 && state.licenses.some((l) => l.license_days) && (
         <label className="block mt-6 text-sm">
           <span className="text-slate-600">Metode pembayaran perpanjangan</span>
-          <select className="block mt-1 border rounded-lg px-3 py-2" value={method || channels[0].code} onChange={(e) => setMethod(e.target.value)}>
+          <select className="input mt-1 max-w-xs" value={method || channels[0].code} onChange={(e) => setMethod(e.target.value)}>
             {channels.map((c) => <option key={c.code} value={c.code}>{c.name}</option>)}
           </select>
         </label>
@@ -55,7 +64,7 @@ export default function Account() {
           const left = l.expires_at ? daysLeft(l.expires_at) : null
           const expired = left !== null && left <= 0
           return (
-            <div key={l.slug} className="border rounded-xl p-5">
+            <div key={l.slug} className="card p-5">
               <div className="flex justify-between items-start gap-3 flex-wrap">
                 <div>
                   <h2 className="font-semibold">{l.name}</h2>
@@ -66,12 +75,12 @@ export default function Account() {
                 </div>
                 <div className="flex gap-2">
                   {expired ? (
-                    <button disabled className="px-4 py-2 rounded-lg border opacity-40">Download</button>
+                    <button disabled className="btn btn-ghost">Download</button>
                   ) : (
-                    <a href={`/api/download/${l.slug}`} className="px-4 py-2 rounded-lg border">Download</a>
+                    <a href={`/api/download/${l.slug}`} className="btn btn-ghost">Download</a>
                   )}
                   {l.license_days && (
-                    <button disabled={busy === l.slug} onClick={() => renew(l.slug)} className="px-4 py-2 rounded-lg bg-indigo-600 text-white disabled:opacity-50">
+                    <button disabled={busy === l.slug} onClick={() => renew(l.slug)} className="btn btn-primary">
                       Perpanjang {rupiah(l.renewal_price ?? l.price)}
                     </button>
                   )}

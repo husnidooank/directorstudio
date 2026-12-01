@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react'
 import { Link, useParams } from 'react-router-dom'
 import { useProduct, usePaymentChannels, rupiah } from '../lib/products'
 import { track } from '../lib/pixel'
+import { PageLoading } from '../components/ui'
 
 const post = async (url, payload) => {
   const r = await fetch(url, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(payload) })
@@ -9,6 +10,14 @@ const post = async (url, payload) => {
   if (!r.ok) throw new Error(d.error || 'Terjadi kesalahan')
   return d
 }
+
+const Field = ({ label, hint, children }) => (
+  <label className="block">
+    <span className="block text-sm font-medium text-slate-700 mb-1.5">{label}</span>
+    {children}
+    {hint && <span className="block text-xs text-slate-500 mt-1">{hint}</span>}
+  </label>
+)
 
 export default function Checkout() {
   const { slug } = useParams()
@@ -47,54 +56,79 @@ export default function Checkout() {
     }
   }
 
-  if (loading) return <main className="p-8">Memuat...</main>
-  if (!p) return <main className="p-8">Produk tidak ditemukan.</main>
+  if (loading) return <PageLoading />
+  if (!p) return (
+    <main className="max-w-md mx-auto px-4 py-20 text-center">
+      <h1 className="text-xl font-bold">Produk tidak ditemukan</h1>
+      <Link to="/" className="btn btn-primary mt-6">Lihat produk lain</Link>
+    </main>
+  )
 
-  const input = 'w-full border rounded-lg px-3 py-2'
   const total = price?.total ?? p.price
+  const busy = status === 'loading'
   return (
-    <main className="max-w-md mx-auto px-4 py-12">
-      <Link to={`/p/${p.slug}`} className="text-sm text-slate-500">← Kembali</Link>
-      <h1 className="text-2xl font-bold mt-2">Checkout</h1>
+    <main className="max-w-4xl mx-auto px-4 py-8 sm:py-12">
+      <Link to={`/p/${p.slug}`} className="text-sm text-slate-500 hover:text-indigo-600">← Kembali</Link>
+      <h1 className="text-2xl sm:text-3xl font-extrabold tracking-tight mt-2">Checkout</h1>
 
-      <div className="border rounded-lg p-4 my-5 space-y-2 text-sm">
-        <div className="flex justify-between"><span>{p.name}</span><b>{rupiah(p.price)}</b></div>
-        {bump && <div className="flex justify-between"><span>{p.bump_name}</span><b>{rupiah(p.bump_price)}</b></div>}
-        {price?.discount > 0 && <div className="flex justify-between text-green-700"><span>Diskon</span><b>-{rupiah(price.discount)}</b></div>}
-        <div className="flex justify-between border-t pt-2 text-base"><span>Total</span><b>{rupiah(total)}</b></div>
+      <div className="mt-6 grid md:grid-cols-[1fr_340px] gap-6 items-start">
+        <form onSubmit={submit} className="card p-6 space-y-4">
+          <h2 className="font-semibold">Data pembeli</h2>
+          <Field label="Nama lengkap">
+            <input required autoComplete="name" className="input" value={form.name} onChange={set('name')} />
+          </Field>
+          <Field label="Email" hint="Link download dan akses akun dikirim ke sini.">
+            <input required type="email" autoComplete="email" className="input" value={form.email} onChange={set('email')} />
+          </Field>
+          <Field label="No. WhatsApp" hint="Format 628xxx.">
+            <input required type="tel" inputMode="numeric" autoComplete="tel" placeholder="628123456789" className="input" value={form.whatsapp} onChange={set('whatsapp')} />
+          </Field>
+          {channels.length > 0 && (
+            <Field label="Metode pembayaran">
+              <select className="input" value={method || channels[0].code} onChange={(e) => setMethod(e.target.value)}>
+                {channels.map((c) => <option key={c.code} value={c.code}>{c.name}</option>)}
+              </select>
+            </Field>
+          )}
+          <button disabled={busy} className="btn btn-primary w-full text-lg">
+            {busy ? 'Memproses...' : `Bayar ${rupiah(total)}`}
+          </button>
+          {status.startsWith('error:') && (
+            <p className="rounded-xl bg-red-50 border border-red-200 text-red-700 text-sm px-3.5 py-2.5" role="alert">{status.slice(6)}</p>
+          )}
+          <p className="text-xs text-slate-500 text-center">Kamu akan diarahkan ke halaman pembayaran yang aman.</p>
+        </form>
+
+        <aside className="space-y-4 md:sticky md:top-24 max-md:order-first">
+          <div className="card p-5 text-sm space-y-2.5">
+            <h2 className="font-semibold text-base">Ringkasan pesanan</h2>
+            <div className="flex justify-between gap-3"><span>{p.name}</span><b className="whitespace-nowrap">{rupiah(p.price)}</b></div>
+            {bump && <div className="flex justify-between gap-3"><span>{p.bump_name}</span><b className="whitespace-nowrap">{rupiah(p.bump_price)}</b></div>}
+            {price?.discount > 0 && <div className="flex justify-between text-emerald-700"><span>Diskon</span><b>-{rupiah(price.discount)}</b></div>}
+            <div className="flex justify-between border-t border-slate-200 pt-3 text-base"><span>Total</span><b>{rupiah(total)}</b></div>
+          </div>
+
+          {p.bump_slug && (
+            <label className="flex gap-3 items-start border-2 border-dashed border-amber-400 bg-amber-50 rounded-2xl p-4 cursor-pointer">
+              <input type="checkbox" className="mt-1 accent-indigo-600" checked={bump} onChange={(e) => setBump(e.target.checked)} />
+              <span className="text-sm">
+                <b>Tambah {p.bump_name}</b> hanya {rupiah(p.bump_price)}
+                {p.bump_original_price > p.bump_price && <> <s className="text-slate-400">{rupiah(p.bump_original_price)}</s></>}
+                {p.bump_tagline && <span className="block text-slate-600 mt-0.5">{p.bump_tagline}</span>}
+              </span>
+            </label>
+          )}
+
+          <div className="card p-5">
+            <label htmlFor="kupon" className="block text-sm font-medium text-slate-700 mb-1.5">Kode kupon</label>
+            <div className="flex gap-2">
+              <input id="kupon" placeholder="Punya kode?" className="input" value={code} onChange={(e) => setCode(e.target.value.toUpperCase())} />
+              <button type="button" onClick={() => setApplied(code.trim())} className="btn btn-ghost">Pakai</button>
+            </div>
+            <p className={`text-xs mt-2 min-h-4 ${applied ? 'text-emerald-700' : 'text-red-600'}`} aria-live="polite">{couponMsg}</p>
+          </div>
+        </aside>
       </div>
-
-      {p.bump_slug && (
-        <label className="flex gap-3 items-start border-2 border-dashed border-amber-400 bg-amber-50 rounded-lg p-4 mb-5 cursor-pointer">
-          <input type="checkbox" className="mt-1" checked={bump} onChange={(e) => setBump(e.target.checked)} />
-          <span className="text-sm">
-            <b>Tambah {p.bump_name}</b> hanya {rupiah(p.bump_price)}
-            {p.bump_original_price > p.bump_price && <> <s className="text-slate-400">{rupiah(p.bump_original_price)}</s></>}
-            {p.bump_tagline && <span className="block text-slate-600">{p.bump_tagline}</span>}
-          </span>
-        </label>
-      )}
-
-      <div className="flex gap-2 mb-1">
-        <input placeholder="Kode kupon" className={input} value={code} onChange={(e) => setCode(e.target.value.toUpperCase())} />
-        <button type="button" onClick={() => setApplied(code.trim())} className="px-4 rounded-lg border">Pakai</button>
-      </div>
-      <p className="text-xs text-slate-500 mb-5 min-h-4">{couponMsg}</p>
-
-      <form onSubmit={submit} className="space-y-3">
-        <input required placeholder="Nama lengkap" className={input} value={form.name} onChange={set('name')} />
-        <input required type="email" placeholder="Email (file dikirim ke sini)" className={input} value={form.email} onChange={set('email')} />
-        <input required placeholder="No. WhatsApp (628xxx)" className={input} value={form.whatsapp} onChange={set('whatsapp')} />
-        {channels.length > 0 && (
-          <select className={input} value={method || channels[0].code} onChange={(e) => setMethod(e.target.value)} aria-label="Metode pembayaran">
-            {channels.map((c) => <option key={c.code} value={c.code}>{c.name}</option>)}
-          </select>
-        )}
-        <button disabled={status === 'loading'} className="w-full bg-indigo-600 text-white py-3 rounded-lg font-semibold disabled:opacity-50">
-          {status === 'loading' ? 'Memproses...' : `Bayar ${rupiah(total)}`}
-        </button>
-        {status.startsWith('error:') && <p className="text-red-600 text-sm">{status.slice(6)}</p>}
-      </form>
     </main>
   )
 }
